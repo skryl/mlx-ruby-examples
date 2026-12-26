@@ -34,8 +34,8 @@ and macOS Metal builds.
   plain Ruby implementations launch from a clean checkout.
 - Compared inputs, outputs and values across 24 models per implementation.
   The runner reports unavailable devices and parity failures as errors.
-- Added checkpoint comparisons using local GGUF, FLUX and Whisper fixtures,
-  along with Linux CPU and Apple Metal workflows.
+- Added checkpoint comparisons using local GGUF, FLUX and Whisper fixtures.
+  GitHub Actions tests Ruby 3.4, 4.0 and 4.1 on CPU and Apple Metal.
 
 ### Upgrade notes
 

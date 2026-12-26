@@ -11,10 +11,12 @@ permissions:
 
 jobs:
   test:
+    name: CPU parity (${{ matrix.os }}, Ruby ${{ matrix.ruby }})
     strategy:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["ubuntu-24.04"]' || '["ubuntu-24.04", "macos-15"]') }}
+        ruby: ["3.4", "4.0", "4.1"]
     runs-on: ${{ matrix.os }}
     env:
       CMAKE_BUILD_PARALLEL_LEVEL: 2
@@ -48,6 +50,7 @@ jobs:
 
       - uses: ruby/setup-ruby@v1
         with:
+          ruby-version: ${{ matrix.ruby }}
           bundler-cache: true
 
       - name: Run offline Ruby tests for both variants
@@ -75,7 +78,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: benchmark-${{ matrix.os }}
+          name: benchmark-cpu-${{ matrix.os }}-ruby-${{ matrix.ruby }}
           path: |
             tmp/benchmark/logs
             tmp/benchmark/results

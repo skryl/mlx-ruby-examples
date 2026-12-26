@@ -129,16 +129,26 @@ module Wan
         differences << corrector - current
       end
       signed_h = @predict_x0 ? -h : h
-      factor = @solver_type == "bh1" ? signed_h : Math.expm1(signed_h)
-      weights = coefficients(relative, signed_h, factor)
+      exp_delta = expm1(signed_h)
+      factor = @solver_type == "bh1" ? signed_h : exp_delta
+      weights = coefficients(relative, signed_h, factor, exp_delta)
       correction = differences.zip(weights).sum { |delta, weight| delta * weight }
       (result - (@predict_x0 ? 1 - next_sigma : next_sigma) * factor * correction).astype(sample.dtype)
     end
 
-    def coefficients(relative, h, factor)
+    def expm1(h)
+      return Math.expm1(h) if Math.respond_to?(:expm1)
+
+      # Ruby 3.4 lacks Math.expm1. Avoid subtracting nearly equal numbers for small steps.
+      return Math.exp(h) - 1 if h.abs > 1
+
+      2 * Math.exp(h / 2.0) * Math.sinh(h / 2.0)
+    end
+
+    def coefficients(relative, h, factor, exp_delta)
       return [0.5] if relative.length == 1
 
-      phi = Math.expm1(h) / h - 1
+      phi = exp_delta / h - 1
       factorial = 1
       rhs = Array.new(relative.length) do |i|
         value = phi * factorial / factor

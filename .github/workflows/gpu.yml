@@ -11,6 +11,11 @@ permissions:
 
 jobs:
   metal:
+    name: Metal parity (Ruby ${{ matrix.ruby }})
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby: ["3.4", "4.0", "4.1"]
     runs-on: macos-26
     timeout-minutes: 120
     env:
@@ -43,7 +48,7 @@ jobs:
 
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: '4.0'
+          ruby-version: ${{ matrix.ruby }}
           bundler-cache: true
 
       - name: Verify MLX can execute on the GPU
@@ -70,3 +75,12 @@ jobs:
           PYTHON_BIN: python
           SKIP_PYTHON_REQUIREMENTS: '1'
         run: bundle exec rake test benchmark benchmark:no_dsl
+
+      - name: Collect benchmark logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-metal-macos-26-ruby-${{ matrix.ruby }}
+          path: |
+            tmp/benchmark/logs
+            tmp/benchmark/results

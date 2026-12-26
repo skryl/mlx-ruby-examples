@@ -11,8 +11,8 @@ downloading model weights.
 
 ## Start with MNIST
 
-Use Ruby 4.0.1, Bundler 4, Python 3.11 or newer, Git, CMake 3.25 or newer and a C++20
-compiler. [Gemfile](Gemfile) and the lockfile pin the `mlx` 0.33.0 gem
+Use Ruby 3.4, 4.0 or 4.1 with Bundler 4, Python 3.11 or newer, Git, CMake
+3.25 or newer and a C++20 compiler. [Gemfile](Gemfile) and the lockfile pin the `mlx` 0.33.0 gem
 to a Git commit with its native MLX and ONNX submodules. Bundler builds the extension on
 the first install.
 
@@ -115,9 +115,12 @@ PYTHON_BIN=python bundle exec ruby test/flux_round_trip.rb
 PYTHON_BIN=python bundle exec ruby test/whisper_round_trip.rb
 ```
 
-The [CPU workflow](.github/workflows/ci.yml) runs on Linux and macOS for pull
-requests and on Linux for manual runs. The [Metal workflow](.github/workflows/gpu.yml)
-requires a working Apple GPU before testing both Ruby variants against Python.
+Both GitHub Actions workflows test Ruby 3.4, 4.0 and 4.1. The
+[CPU workflow](.github/workflows/ci.yml) runs on Linux and macOS for pull
+requests and main branch pushes, and on Linux for manual runs. The
+[Metal workflow](.github/workflows/gpu.yml) requires a working Apple GPU
+before testing both Ruby variants against Python. Failed benchmarks upload
+logs and results separately for each device, OS and Ruby version.
 
 The [older performance snapshot](https://github.com/skryl/mlx-ruby-examples/blob/5d5d9cad15a94e6e4480cf897cddcc19c9d11b0c/README.md#benchmarks)
 used MLX 0.30.7.3 and different benchmark code.
