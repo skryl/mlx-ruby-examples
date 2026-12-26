@@ -1,40 +1,19 @@
-# Normalizing Flow (MLX Ruby + DSL)
+# RealNVP normalizing flow
 
-Ruby port of `mlx-examples/normalizing_flow` (RealNVP).
-
-## Files
-
-- `distributions.rb`: Normal distribution utilities.
-- `bijectors.rb`: affine and masked coupling bijectors.
-- `flows.rb`: MLP conditioner and RealNVP model.
-- `main.rb`: training script on a generated two-moons dataset.
-- `test.rb`: local shape/invertibility/training/smoke tests.
-
-## Run
-
-Quick CPU smoke run:
+Train a flow on generated two-moons data. The model checks cover shapes,
+invertibility and a training step. No dataset download is needed.
 
 ```bash
-ruby normalizing_flow/main.rb \
-  --cpu \
-  --n-steps 200 \
-  --n-batch 64 \
-  --n-transforms 6 \
-  --output normalizing_flow/samples.npz
+bundle exec ruby normalizing_flow/test.rb
+bundle exec ruby no_dsl/normalizing_flow/test.rb
+bundle exec ruby normalizing_flow/main.rb --cpu \
+  --n-steps 200 --n-batch 64 --n-transforms 6 --output normalizing_flow/samples.npz
 ```
 
-This writes sampled arrays to `normalizing_flow/samples.npz` with keys:
+The archive contains the training points under `original` and samples under
+`transform_0` through `transform_6`. Compare successive arrays to see how
+each coupling transform changes the distribution. The benchmark compares
+the log density of a fixed batch.
 
-- `transform_0` ... `transform_N` for intermediate transformed samples.
-- `original` for the training two-moons data.
-
-## DSL Notes
-
-- `main.rb` uses DSL trainer + data pipelines (split plans/dataflow profiles) while preserving the original RealNVP objective.
-- `flows.rb` model declarations now use `MLX::DSL::Model` macros for conditioner construction ergonomics.
-
-## Test
-
-```bash
-ruby normalizing_flow/test.rb
-```
+See [bijectors.rb](bijectors.rb) for the affine and masked coupling transforms
+and [flows.rb](flows.rb) for the conditioner and RealNVP model.

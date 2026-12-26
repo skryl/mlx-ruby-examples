@@ -72,12 +72,13 @@ bundle exec ruby whisper/convert.rb --torch-name-or-path tiny --mlx-path tmp/whi
 
 ## Compare with Python
 
-The reference check creates local floating-point and 4-bit Python MLX
-checkpoints. It compares the two Ruby variants against both checkpoints,
-80- and 128-channel spectrograms, tokenization, language probabilities and
-greedy predictions.
+Run this check in a Python virtual environment. It creates local floating-point
+and 4-bit Python MLX checkpoints. It compares the two Ruby variants against
+both checkpoints and checks 80- and 128-channel spectrograms, tokenization,
+language probabilities and greedy predictions.
 
 ```bash
+git submodule update --init mlx-examples
 python -m pip install -r benchmark/requirements.txt
 PYTHON_BIN=python bundle exec ruby test/whisper_round_trip.rb
 ```

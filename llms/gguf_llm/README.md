@@ -1,63 +1,38 @@
-# GGUF LLM (MLX Ruby + DSL)
+# GGUF language models
 
-Ruby/DSL port of `mlx-examples/llms/gguf_llm`.
-
-## Files
-
-- `models.rb`: GGUF model loader, tokenizer bridge, and generation core.
-- `utils.rb`: sentencepiece tokenizer construction helpers from GGUF metadata.
-- `generate.rb`: CLI text generation entrypoint.
-- `test.rb`: local tests for model behavior and helper mappings.
-
-## Setup
-
-Install Python dependencies used by tokenizer and download bridges:
+The loader expects a Llama-style GGUF file with `llama.*` architecture fields,
+a vocabulary and the tokenizer's beginning, end and unknown token IDs. It
+rebuilds a SentencePiece tokenizer from the file's metadata. Use the local
+model checks to exercise both implementations without a checkpoint.
 
 ```bash
-python3 -m pip install sentencepiece protobuf huggingface_hub
+bundle exec ruby llms/gguf_llm/test.rb
+bundle exec ruby no_dsl/llms/gguf_llm/test.rb
 ```
 
-## Run
+## Load a checkpoint
 
-Using a local GGUF file:
-
-```bash
-ruby llms/gguf_llm/generate.rb \
-  --gguf /path/to/model.gguf \
-  --prompt "Write a quicksort in Python" \
-  --max-tokens 100
-```
-
-Download from Hugging Face repo automatically:
+Install the tokenizer dependencies in an active virtual environment. The
+round trip writes a temporary GGUF file and checks both generation CLIs using
+a synthetic vocabulary. It does not download a model.
 
 ```bash
-ruby llms/gguf_llm/generate.rb \
-  --repo TheBloke/Mistral-7B-v0.1-GGUF \
-  --gguf mistral-7b-v0.1.Q8_0.gguf \
-  --prompt "Write a quicksort in Python"
-```
-
-## Notes
-
-- Supported quantization paths in this port match the Python example behavior:
-  - `Q4_0` / `Q4_1` (4-bit)
-  - `Q8_0` (8-bit)
-- Other GGUF quantizations are loaded with a warning and cast to `float16`.
-
-## Test
-
-Run the model checks without weights.
-
-```bash
-ruby llms/gguf_llm/test.rb
-```
-
-
-
-After installing the tokenizer dependencies, run the local round-trip test.
-It writes a synthetic GGUF file with a vocabulary large enough to exercise
-the streaming metadata bridge and checks the text produced by both CLIs.
-
-```bash
+python -m pip install sentencepiece protobuf huggingface_hub
 bundle exec ruby test/gguf_round_trip.rb
 ```
+
+For inference, supply a local file or a repository and its exact filename.
+
+```bash
+bundle exec ruby llms/gguf_llm/generate.rb \
+  --gguf /path/to/model.gguf --prompt "Write a quicksort in Ruby" --max-tokens 100
+
+bundle exec ruby llms/gguf_llm/generate.rb \
+  --repo TheBloke/Mistral-7B-v0.1-GGUF --gguf mistral-7b-v0.1.Q8_0.gguf \
+  --prompt "Write a quicksort in Ruby"
+```
+
+The example has explicit paths for floating-point weights and the `Q4_0`,
+`Q4_1` and `Q8_0` quantizations. Other variants depend on the native reader
+and may fail to load. The `llms/gguf_llm` benchmark compares logits from a
+small synthetic model. Use the round trip to exercise the file reader.

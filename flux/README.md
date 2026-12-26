@@ -76,11 +76,13 @@ training loop locally on the compact architecture.
 
 ## Checkpoint parity
 
-With the Python submodule initialized and `benchmark/requirements.txt`
-installed, run the following test.
+To check the loader with small local weights, run the following commands in
+an active Python virtual environment.
 
 ```bash
-bundle exec ruby test/flux_round_trip.rb
+git submodule update --init mlx-examples
+python -m pip install -r benchmark/requirements.txt
+PYTHON_BIN=python bundle exec ruby test/flux_round_trip.rb
 ```
 
 The test creates miniature external checkpoints from Python MLX, including

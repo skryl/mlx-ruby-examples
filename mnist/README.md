@@ -1,76 +1,49 @@
-# MNIST MLP (MLX Ruby + DSL)
+# MNIST and Fashion-MNIST
 
-Ruby port of `mlx-examples/mnist` with a Python bridge for dataset preparation.
-
-## Files
-
-- `mnist.rb`: MNIST/Fashion-MNIST dataset loader and synthetic fallback.
-- `main.rb`: MLP training script.
-- `test.rb`: local forward/training/data tests.
-- `python/prepare_dataset.py`: Python bridge script that downloads/parses IDX files into `.npz`.
-
-## Setup
-
-Install Python dependency for the dataset bridge:
+Train a multilayer perceptron on handwritten digits or clothing images.
+Start with a small synthetic dataset from the repository root.
 
 ```bash
-pip install -r mnist/requirements.txt
+bundle exec ruby mnist/test.rb
+bundle exec ruby no_dsl/mnist/test.rb
+bundle exec ruby mnist/main.rb --cpu --synthetic --epochs 1 \
+  --batch-size 128 --train-size 4096 --test-size 1024
 ```
 
-## Run
+## Compile the training step
 
-Train on synthetic data (fast smoke run):
+Both implementations accept `--cpu` and `--gpu`. On Apple silicon, the GPU
+commands require Metal. The first epoch includes compilation time. A shorter
+final batch can cause MLX to trace another graph.
 
 ```bash
-ruby mnist/main.rb --synthetic --epochs 1 --batch-size 128 --train-size 4096 --test-size 1024
+bundle exec ruby mnist/main.rb --gpu --synthetic --compile --epochs 2 --train-size 1000 --test-size 100
+bundle exec ruby no_dsl/mnist/main.rb --gpu --synthetic --compile --epochs 2 --train-size 1000 --test-size 100
 ```
 
-Train on MNIST (downloads and caches into `--data-root`):
+The DSL trainer compiles the loss, gradients and evaluation and applies the
+optimizer update separately. The plain version captures model and optimizer
+state to compile the complete update.
 
-```bash
-ruby mnist/main.rb --dataset mnist --data-root mnist/data --epochs 10
-```
-
-Train on Fashion-MNIST:
-
-```bash
-ruby mnist/main.rb --dataset fashion_mnist --data-root mnist/data --epochs 10
-```
-
-## Compiled training
-
-Pass `--compile` to compile the loss, gradients and evaluation with MLX 0.33.
-The DSL trainer applies the optimizer update. The plain version captures both
-model and optimizer state and compiles the entire update step. MLX can trace
-a separate graph for a short final batch. The first epoch includes compilation
-time. Both versions accept `--cpu` and `--gpu`.
-
-```bash
-bundle exec ruby mnist/main.rb --synthetic --compile --epochs 2 --train-size 1000 --test-size 100
-bundle exec ruby no_dsl/mnist/main.rb --synthetic --compile --epochs 2 --train-size 1000 --test-size 100
-```
-
-## DSL Notes
-
-- `main.rb` uses `MLX::DSL.experiment` + `MLX::DSL::Trainer` with `MLX::DSL::Data` pipelines.
-- `--run-bundle PATH` writes the DSL report and a checkpoint at `PATH.safetensors`.
-- `--resume-from SOURCE` accepts the report or checkpoint path. Keep the
-  checkpoint's `.mlxmeta.json` sidecar with it to restore the optimizer and
-  epoch count. Set `--epochs` to the new total number of epochs.
+## Resume a DSL run
 
 ```bash
 bundle exec ruby mnist/main.rb --synthetic --epochs 1 --run-bundle tmp/mnist.json
 bundle exec ruby mnist/main.rb --synthetic --epochs 2 --resume-from tmp/mnist.json
 ```
 
-Run on GPU:
+`--run-bundle PATH` saves a report and a checkpoint at `PATH.safetensors`.
+`--resume-from` accepts either path. Keep the checkpoint's `.mlxmeta.json`
+sidecar to restore optimizer state and epoch count. Set `--epochs` to the new
+total, so the second command above trains one additional epoch.
+
+## Download a dataset
+
+Install NumPy in a virtual environment for the Python dataset loader. It
+downloads and caches the selected dataset under `--data-root`.
 
 ```bash
-ruby mnist/main.rb --gpu --synthetic --epochs 1
-```
-
-## Test
-
-```bash
-ruby mnist/test.rb
+python -m pip install -r mnist/requirements.txt
+bundle exec ruby mnist/main.rb --dataset mnist --data-root mnist/data --epochs 10
+bundle exec ruby mnist/main.rb --dataset fashion_mnist --data-root mnist/data --epochs 10
 ```

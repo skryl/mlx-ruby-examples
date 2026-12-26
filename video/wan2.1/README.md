@@ -1,6 +1,6 @@
 # Wan 2.1 text-to-video and image-to-video
 
-This Ruby port follows [the upstream Wan 2.1 example](../../mlx-examples/video/wan2.1).
+This Ruby port follows [the upstream Wan 2.1 example](https://github.com/ml-explore/mlx-examples/tree/796f5b53cab69a3d48a44233ce21aae889e94a08/video/wan2.1).
 Its diffusion transformer accepts channels-last video latents, a timestep and
 text embeddings. The image-to-video variant also accepts CLIP features and
 first-frame conditioning. The forward pass returns the predicted latent
@@ -16,11 +16,7 @@ gated feed-forward layers and both conditioning paths. The DSL variant uses
 ```bash
 bundle exec ruby video/wan2.1/test.rb
 bundle exec ruby no_dsl/video/wan2.1/test.rb
-MODELS=video/wan2.1 DEVICES=cpu bundle exec rake benchmark benchmark:no_dsl
 ```
-
-The benchmark compares both output arrays with the Python implementation
-using the same synthetic inputs and deterministic parameters.
 
 Run the pipeline tests with tiny, randomly initialized encoders and an
 autoencoder. They cover classifier-free guidance, residual reuse, 4-bit
@@ -30,6 +26,18 @@ weights, both sampling algorithms and causal processing across frame chunks.
 bundle exec ruby test/wan_pipeline_test.rb
 bundle exec ruby test/wan_components_test.rb
 bundle exec ruby test/wan_sampler_test.rb
+```
+
+## Compare against Python
+
+The benchmark compares the latent update and block residual for the same
+synthetic inputs and deterministic parameters. The first run installs the
+Python reference packages. For a strict Metal check, replace `DEVICES=cpu`
+with `DEVICES=gpu` on an Apple silicon Mac.
+
+```bash
+git submodule update --init mlx-examples
+MODELS=video/wan2.1 DEVICES=cpu bundle exec rake benchmark benchmark:no_dsl
 ```
 
 ## Pretrained inference

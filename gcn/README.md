@@ -1,52 +1,36 @@
-# Graph Convolutional Network (MLX Ruby + DSL)
+# Graph convolutional network
 
-Ruby port of `mlx-examples/gcn`.
-
-## Files
-
-- `gcn.rb`: `GCNLayer` and `GCN` model definitions.
-- `datasets.rb`: synthetic graph generation plus real Cora loading bridge.
-- `main.rb`: training script with early stopping.
-- `test.rb`: local model/data/training-step smoke tests.
-- `python/prepare_cora.py`: prepares normalized Cora arrays into `.npz` for Ruby loading.
-
-## Setup
-
-Install Python dependencies used only for real Cora preprocessing:
+Both implementations train a node classifier. The default dataset is a
+synthetic graph. Use `--gpu` in place of `--cpu` to request GPU training.
 
 ```bash
-pip install -r gcn/requirements.txt
+bundle exec ruby gcn/test.rb
+bundle exec ruby no_dsl/gcn/test.rb
+bundle exec ruby gcn/main.rb --cpu --synthetic --epochs 20
 ```
 
-## Run
+## Keep the best checkpoint
 
-Fast synthetic run (default mode):
+The DSL trainer monitors validation loss. Use `--patience` and `--min-delta`
+to control early stopping. To keep the best weights and resume later, save
+a run report.
 
 ```bash
-ruby gcn/main.rb --cpu --synthetic --epochs 20
+bundle exec ruby gcn/main.rb --synthetic --epochs 10 --run-bundle tmp/gcn.json
+bundle exec ruby gcn/main.rb --synthetic --epochs 20 --resume-from tmp/gcn.json
 ```
 
-Train on real Cora:
+The first command saves the best checkpoint at `tmp/gcn.json.safetensors`.
+Use `--best-ckpt PATH` to override its location. `--resume-from` accepts
+the report or checkpoint. Keep the checkpoint's `.mlxmeta.json` sidecar
+for the optimizer state and epoch count.
+
+## Train on Cora
+
+Install NumPy and SciPy in a virtual environment. The first real run downloads
+the citation graph and caches the processed arrays in `gcn/data/cora_processed.npz`.
 
 ```bash
-ruby gcn/main.rb --real --data-root gcn/data --epochs 100
-```
-
-The first real run prepares `gcn/data/cora_processed.npz`.
-
-## DSL Notes
-
-- Training/validation orchestration in `main.rb` is DSL-first (`MLX::DSL::Trainer` + split plans/dataflow profiles).
-- Best-checkpoint behavior is managed by DSL artifact policy (no manual best-metric loop).
-- Optional artifact/resume flags:
-  - `--run-bundle PATH` saves the report and preserves the best checkpoint at
-    `PATH.safetensors` unless `--best-ckpt` selects another location.
-  - `--resume-from SOURCE` accepts a bundle or native checkpoint. Keep the
-    checkpoint's `.mlxmeta.json` sidecar to restore optimizer and epoch state.
-  - `--best-ckpt PATH`
-
-## Test
-
-```bash
-ruby gcn/test.rb
+python -m pip install -r gcn/requirements.txt
+bundle exec ruby gcn/main.rb --real --data-root gcn/data --epochs 100
 ```

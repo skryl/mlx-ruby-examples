@@ -1,66 +1,40 @@
-# BERT (MLX Ruby + DSL)
+# BERT
 
-This directory contains a Ruby/DSL port of the MLX Python BERT example from
-`mlx-examples/bert`.
-
-## Files
-
-- `model.rb`: DSL-based BERT implementation and CLI runner.
-- `convert.rb`: converts Hugging Face BERT weights to MLX-compatible `.npz`.
-- `hf_bridge.rb`: Ruby utility bridge for config/tokenization/torch reference outputs.
-- `test.rb`: parity test against Hugging Face torch outputs.
-
-## Setup
-
-Install Python dependencies used by the Ruby utilities for conversion,
-tokenization, and parity tests:
+From the repository root, run the synthetic BERT examples without downloading
+a model or installing PyTorch.
 
 ```bash
-pip install -r bert/requirements.txt
+bundle exec ruby bert/test.rb
+bundle exec ruby no_dsl/bert/test.rb
 ```
 
-## Convert Weights
+## Convert and run a Transformers checkpoint
+
+Install the conversion and tokenizer dependencies in a virtual environment.
+The converter writes weights and a matching `.config.json` file.
 
 ```bash
-ruby bert/convert.rb \
-  --bert-model bert-base-uncased \
-  --mlx-model bert/weights/bert-base-uncased.npz
-```
-
-This writes:
-
-- `bert/weights/bert-base-uncased.npz`
-- `bert/weights/bert-base-uncased.config.json`
-
-## Run (Ruby)
-
-```bash
-ruby bert/model.rb \
-  --bert-model bert-base-uncased \
-  --mlx-model bert/weights/bert-base-uncased.npz \
+python -m pip install -r bert/requirements.txt
+bundle exec ruby bert/convert.rb \
+  --bert-model bert-base-uncased --mlx-model bert/weights/bert-base-uncased.npz
+bundle exec ruby bert/model.rb \
+  --bert-model bert-base-uncased --mlx-model bert/weights/bert-base-uncased.npz \
   --config-path bert/weights/bert-base-uncased.config.json \
   --text "This is an example of BERT working in MLX Ruby."
 ```
 
-The runner prints sequence and pooled output shapes.
+The runner prints sequence and pooled output shapes. Use `--json-out PATH`
+to save the tensors.
 
-## Parity Test
+## Compare with PyTorch
 
-Default test path is synthetic/offline and does not require Python packages:
-
-```bash
-ruby bert/test.rb
-```
-
-Run Hugging Face parity integration explicitly:
+The optional integration check uses the converted checkpoint and the matching
+Hugging Face reference model. The standard `MODELS=bert` benchmark compares
+a reduced model against Python MLX instead.
 
 ```bash
-ruby bert/test.rb \
-  --integration \
-  --bert-model bert-base-uncased \
-  --mlx-model bert/weights/bert-base-uncased.npz \
+bundle exec ruby bert/test.rb --integration \
+  --bert-model bert-base-uncased --mlx-model bert/weights/bert-base-uncased.npz \
   --config-path bert/weights/bert-base-uncased.config.json \
   --text "This is an example of BERT working in MLX Ruby."
 ```
-
-It compares Ruby model outputs against Hugging Face torch outputs.

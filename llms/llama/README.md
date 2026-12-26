@@ -1,56 +1,33 @@
-# Llama (MLX Ruby + DSL)
+# Llama and TinyLlama
 
-Ruby/DSL port of `mlx-examples/llms/llama`.
-
-## Files
-
-- `llama.rb`: Llama model + generation CLI.
-- `convert.rb`: converts torch checkpoints to MLX `.npz`.
-- `test.rb`: local model behavior tests.
-
-## Setup
-
-Install Python dependencies used by conversion and tokenization bridges:
+From the repository root, run both synthetic models without downloading weights.
 
 ```bash
-python3 -m pip install -r llms/requirements.txt
+bundle exec ruby llms/llama/test.rb
+bundle exec ruby no_dsl/llms/llama/test.rb
 ```
 
-## Convert Weights
+## Convert a local checkpoint
+
+For `--model-name llama`, point `--torch-path` at a directory containing
+`consolidated.*.pth` shards, `params.json` and `tokenizer.model`. For
+`--model-name tiny_llama`, supply a local Transformers checkpoint with
+`tokenizer.model`. Install the converter dependencies in a virtual environment.
 
 ```bash
-ruby llms/llama/convert.rb \
-  --torch-path /path/to/llama-or-tinyllama \
-  --mlx-path llms/llama/mlx_model \
-  --model-name llama
+python -m pip install -r llms/requirements.txt
+bundle exec ruby llms/llama/convert.rb \
+  --torch-path /path/to/llama --model-name llama --mlx-path llms/llama/mlx_model
 ```
 
-Optional quantization:
+For 4-bit weights, add `--quantize --q-group-size 64 --q-bits 4` and choose
+a separate output directory. Keep the generated NPZ files, `config.json` and
+`tokenizer.model` together.
+
+## Generate text
 
 ```bash
-ruby llms/llama/convert.rb \
-  --torch-path /path/to/llama-or-tinyllama \
-  --mlx-path llms/llama/mlx_model_q4 \
-  --model-name llama \
-  --quantize \
-  --q-group-size 64 \
-  --q-bits 4
-```
-
-Use `--model-name tiny_llama` for TinyLlama-style checkpoints.
-
-## Run
-
-```bash
-ruby llms/llama/llama.rb \
-  --model-path llms/llama/mlx_model \
-  --prompt "In the beginning the Universe was created." \
-  --max-tokens 100 \
-  --temp 0.0
-```
-
-## Test
-
-```bash
-ruby llms/llama/test.rb
+bundle exec ruby llms/llama/llama.rb \
+  --model-path llms/llama/mlx_model --prompt "Explain how rainbows form." \
+  --max-tokens 100 --temp 0.0
 ```

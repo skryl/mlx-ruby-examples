@@ -1,64 +1,35 @@
-# Speculative Decoding (MLX Ruby + DSL)
+# Speculative decoding with T5
 
-Ruby/DSL port of `mlx-examples/llms/speculative_decoding` using T5 models.
-
-## Files
-
-- `model.rb`: T5 encoder/decoder model implementation.
-- `decoder.rb`: regular and speculative decoding logic.
-- `convert.rb`: converts Hugging Face T5 weights to `.npz`.
-- `main.rb`: CLI runner for regular or speculative decoding.
-- `test.rb`: local tests for forward, cache parity, and cache truncation.
-
-## Setup
-
-Install Python dependencies used by conversion, config loading, and tokenizer bridges:
+The draft model proposes tokens and the target model verifies them. The
+offline examples check the model, cache reuse and cache truncation.
 
 ```bash
-python3 -m pip install transformers numpy torch sentencepiece
+bundle exec ruby llms/speculative_decoding/test.rb
+bundle exec ruby no_dsl/llms/speculative_decoding/test.rb
 ```
 
-## Convert Models
+## Prepare both checkpoints
 
-Convert main model:
+Use `t5-base` as the target and `t5-small` as the draft. The CLI loads both
+models even in regular decoding mode. Keep the resulting `t5-base.npz` and
+`t5-small.npz` files in the directory from which you run the CLI.
 
 ```bash
-ruby llms/speculative_decoding/convert.rb --model t5-small --dtype float32
+python -m pip install transformers numpy torch sentencepiece
+bundle exec ruby llms/speculative_decoding/convert.rb --model t5-base --dtype float32
+bundle exec ruby llms/speculative_decoding/convert.rb --model t5-small --dtype float32
 ```
 
-Convert draft model:
+## Compare the decoders
+
+Use the same prompt and token limit for both runs. Speculative decoding also
+reports how many draft tokens were accepted and how many decoding steps ran.
 
 ```bash
-ruby llms/speculative_decoding/convert.rb --model t5-base --dtype float32
-```
-
-This creates files like `t5-small.npz` and `t5-base.npz` in the current directory.
-
-## Run
-
-Speculative decode:
-
-```bash
-ruby llms/speculative_decoding/main.rb \
-  --model-name t5-base \
-  --draft-model-name t5-small \
-  --num-draft 5 \
-  --max-tokens 100 \
-  --delta 0.1
-```
-
-Regular decode:
-
-```bash
-ruby llms/speculative_decoding/main.rb \
-  --model-name t5-base \
-  --draft-model-name t5-small \
+bundle exec ruby llms/speculative_decoding/main.rb \
+  --model-name t5-base --draft-model-name t5-small --max-tokens 100 \
+  --num-draft 5 --delta 0.1
+bundle exec ruby llms/speculative_decoding/main.rb \
+  --model-name t5-base --draft-model-name t5-small --max-tokens 100 \
   --regular-decode
 ```
-
-## Test
-
-```bash
-ruby llms/speculative_decoding/test.rb
-```
-
