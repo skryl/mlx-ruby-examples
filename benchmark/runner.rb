@@ -908,6 +908,26 @@ module BenchmarkRunner
     result.fetch(:stdout)
   end
 
+  def wait_for_capture(threads, timeout)
+    unless timeout&.positive?
+      threads.each(&:join)
+      return true
+    end
+
+    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
+    threads.all? do |thread|
+      remaining = [deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC), 0.0].max
+      thread.join(remaining)
+    end
+  end
+
+  def signal_capture_group(signal, pid)
+    Process.kill(signal, -pid)
+  rescue Errno::ESRCH
+    # The last child exited after we observed the timeout.
+    nil
+  end
+
   def run_capture(command, chdir:, env:, timeout:)
     stdout = +""
     stderr = +""
@@ -917,31 +937,19 @@ module BenchmarkRunner
     started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     elapsed = nil
 
-    Open3.popen3(env, *command, chdir: chdir.to_s) do |stdin, out, err, wait_thr|
+    # Ruby can launch a Python reference process that inherits both pipes.
+    # Give each run a private process group and include the readers in the
+    # deadline, even when the parent exits before a child.
+    Open3.popen3(env, *command, chdir: chdir.to_s, pgroup: true) do |stdin, out, err, wait_thr|
       stdin.close
       out_reader = Thread.new { out.read }
       err_reader = Thread.new { err.read }
 
-      if timeout && timeout > 0
-        if wait_thr.join(timeout).nil?
-          timed_out = true
-          begin
-            Process.kill("TERM", wait_thr.pid)
-          rescue Errno::ESRCH
-            nil
-          end
-          wait_thr.join(5)
-          if wait_thr.alive?
-            begin
-              Process.kill("KILL", wait_thr.pid)
-            rescue Errno::ESRCH
-              nil
-            end
-            wait_thr.join
-          end
-        end
-      else
-        wait_thr.join
+      threads = [wait_thr, out_reader, err_reader]
+      unless wait_for_capture(threads, timeout)
+        timed_out = true
+        signal_capture_group("TERM", wait_thr.pid)
+        signal_capture_group("KILL", wait_thr.pid) unless wait_for_capture(threads, 5)
       end
 
       stdout = out_reader.value

@@ -61,6 +61,26 @@ class BenchmarkRunnerTest < Minitest::Test
     assert_equal "0/1", BenchmarkRunner.status_pair(both.fetch(:ruby))
   end
 
+  def test_timeout_includes_a_child_holding_the_capture_pipes
+    result = BenchmarkRunner.run_capture(
+      ["/bin/sh", "-c", 'echo ready; sleep 15 &'], chdir: __dir__, env: {}, timeout: 1
+    )
+    assert result.fetch(:timeout)
+    assert_equal 124, result.fetch(:status)
+    assert_equal "ready\n", result.fetch(:stdout)
+    assert_operator result.fetch(:elapsed), :<, 10
+  end
+
+  def test_capture_preserves_child_status_and_output
+    result = BenchmarkRunner.run_capture(
+      ["/bin/sh", "-c", "echo one; echo two >&2; exit 3"], chdir: __dir__, env: {}, timeout: 5
+    )
+    refute result.fetch(:timeout)
+    assert_equal 3, result.fetch(:status)
+    assert_equal "one\n", result.fetch(:stdout)
+    assert_equal "two\n", result.fetch(:stderr)
+  end
+
   def test_model_selection
     specs = BenchmarkRunner::MODEL_SPECS
     assert_equal %w[bert mnist], BenchmarkRunner.select_models(specs, "bert, mnist").map { |s| s[:id] }
