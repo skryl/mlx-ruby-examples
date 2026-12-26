@@ -2,17 +2,18 @@
 
 [![CI](https://github.com/skryl/mlx-ruby-examples/actions/workflows/ci.yml/badge.svg)](https://github.com/skryl/mlx-ruby-examples/actions/workflows/ci.yml)
 
-Run MLX models with the [Ruby bindings](https://github.com/skryl/mlx-ruby/tree/update/mlx-0.33.0)
-for MLX 0.33.0. The top-level examples use the Ruby DSL where applicable.
+[MLX Ruby Examples 0.33.0](CHANGELOG.md) pairs the
+[Ruby bindings](https://github.com/skryl/mlx-ruby) with MLX 0.33.0.
+The top-level examples use the Ruby DSL where applicable.
 The [no_dsl](no_dsl) tree shows the corresponding implementations with plain
 `MLX::NN` layers. The tests use small synthetic inputs and run on CPU without
 downloading model weights.
 
 ## Start with MNIST
 
-Use Ruby 4.0.1, Bundler 4, Python 3, Git, CMake 3.25 or newer and a C++20
-compiler. The lockfile selects the 0.33.0 development branch of the `mlx`
-gem and its native MLX and ONNX submodules. Bundler builds the extension on
+Use Ruby 4.0.1, Bundler 4, Python 3.11 or newer, Git, CMake 3.25 or newer and a C++20
+compiler. [Gemfile](Gemfile) and the lockfile pin the `mlx` 0.33.0 gem
+to a Git commit with its native MLX and ONNX submodules. Bundler builds the extension on
 the first install.
 
 On Linux, install BLAS and LAPACK headers before running Bundler. On Ubuntu,
@@ -97,10 +98,26 @@ packages, including CUDA builds, set `PYTHON_BIN` to its Python executable and
 RUNS=10 WARMUP=2 BENCH_TIMEOUT=1200 bundle exec rake benchmark
 ```
 
-The runner measures the Python and Ruby synthetic workloads and compares
+The runner measures all 24 Python and Ruby synthetic workloads and compares
 shapes and values using the same inputs. A failed run or parity mismatch on
 any selected device fails the task. A dash in the table marks an unmeasured
 device. Inspect `tmp/benchmark/results/latest.json` for timings and
 `tmp/benchmark/logs/` for subprocess output. These timings include model setup.
+
+For additional checkpoint tests, activate a Python virtual environment and
+install the reference packages there. The commands below create small weights
+locally and check the Ruby loaders and predictions without pre-trained models.
+
+```bash
+python -m pip install -r benchmark/requirements.txt
+PYTHON_BIN=python bundle exec ruby test/gguf_round_trip.rb
+PYTHON_BIN=python bundle exec ruby test/flux_round_trip.rb
+PYTHON_BIN=python bundle exec ruby test/whisper_round_trip.rb
+```
+
+The [CPU workflow](.github/workflows/ci.yml) runs on Linux and macOS for pull
+requests and on Linux for manual runs. The [Metal workflow](.github/workflows/gpu.yml)
+requires a working Apple GPU before testing both Ruby variants against Python.
+
 The [older performance snapshot](https://github.com/skryl/mlx-ruby-examples/blob/5d5d9cad15a94e6e4480cf897cddcc19c9d11b0c/README.md#benchmarks)
 used MLX 0.30.7.3 and different benchmark code.

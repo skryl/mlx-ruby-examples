@@ -1,6 +1,7 @@
 name: CI
 
 on:
+  workflow_dispatch:
   push:
     branches: [main, master]
   pull_request:
@@ -13,16 +14,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["ubuntu-24.04"]' || '["ubuntu-24.04", "macos-15"]') }}
     runs-on: ${{ matrix.os }}
     env:
       CMAKE_BUILD_PARALLEL_LEVEL: 2
       OPENBLAS_NUM_THREADS: 1
       PYTHON_BIN: python
+      MLX_DEFAULT_DEVICE: cpu
     steps:
       - uses: actions/checkout@v6
         with:
           submodules: true
+          persist-credentials: false
 
       - uses: actions/setup-python@v5
         with:

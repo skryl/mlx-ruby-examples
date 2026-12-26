@@ -1,7 +1,7 @@
 source "https://rubygems.org"
 
 gem "mlx", "0.33.0", git: "https://github.com/skryl/mlx-ruby.git",
-                     ref: "fbaccd05aadcdb8fb348ee5dc98f80e801cc9acf", submodules: true
+                     ref: "41d90f496a994e3f61ad6113437f9b6409b5e1e6", submodules: true
 gem "benchmark"
 gem "rake"
 
