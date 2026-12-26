@@ -2,6 +2,7 @@
 
 require "json"
 require "optparse"
+require "tmpdir"
 
 require_relative "model"
 require_relative "../benchmark/parity"
@@ -102,7 +103,7 @@ if $PROGRAM_NAME == __FILE__
     end
   else
     MLX::Core.random_seed(options[:seed])
-    model = BertExample::Bert.new(
+    config = {
       vocab_size: 64,
       hidden_size: 32,
       type_vocab_size: 2,
@@ -111,7 +112,8 @@ if $PROGRAM_NAME == __FILE__
       num_hidden_layers: 2,
       num_attention_heads: 4,
       intermediate_size: 64
-    )
+    }
+    model = BertExample::Bert.new(**config)
 
     input_ids = MLX::Core.random_uniform([2, 8], 0.0, 63.0, MLX::Core.float32).astype(MLX::Core.int32)
     token_type_ids = MLX::Core.zeros_like(input_ids)
@@ -138,6 +140,21 @@ if $PROGRAM_NAME == __FILE__
         outputs: { output: output, pooled: pooled }
       )
       exit 0
+    end
+
+    Dir.mktmpdir("bert-checkpoint-") do |dir|
+      path = File.join(dir, "model.npz")
+      config_path = File.join(dir, "config.json")
+      model.save_weights(path)
+      # Real Transformers configs also contain training and tokenizer fields.
+      File.write(config_path, JSON.generate(config.merge(model_type: "bert", pad_token_id: 0)))
+      loaded, = BertExample.load_model(bert_model: "local", weights_path: path, config_path: config_path)
+      hidden, summary = loaded.call(
+        input_ids: input_ids,
+        token_type_ids: token_type_ids,
+        attention_mask: attention_mask
+      )
+      raise "Reloaded BERT output mismatch" unless MLX::Core.allclose(output, hidden) && MLX::Core.allclose(pooled, summary)
     end
   end
 
