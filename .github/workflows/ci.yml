@@ -56,6 +56,9 @@ jobs:
       - name: Round-trip a local GGUF checkpoint and tokenizer
         run: bundle exec ruby test/gguf_round_trip.rb
 
+      - name: Compare FLUX checkpoint loading and predictions to Python
+        run: bundle exec ruby test/flux_round_trip.rb
+
       - name: Compare Ruby and Python on CPU
         env:
           SKIP_PYTHON_REQUIREMENTS: "1"

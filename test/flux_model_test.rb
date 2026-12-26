@@ -1,7 +1,8 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
-require_relative "../flux/flux"
+require "tmpdir"
+require_relative "../flux/dreambooth"
 
 class FluxModelTest < Minitest::Test
   include ModelScriptTestHelper
@@ -56,6 +57,56 @@ class FluxModelTest < Minitest::Test
       fused = lora.fuse
       assert_equal bias, fused.key?("bias")
       assert MX.allclose(lora.call(x), fused.call(x), atol: 1e-6)
+    end
+  end
+
+  def test_local_checkpoint_errors_do_not_fall_back_to_random_weights
+    Dir.mktmpdir do |directory|
+      assert_raises(Errno::ENOENT) do
+        FluxExample::FluxPipeline.new("dev", model_dir: directory)
+      end
+      File.write(File.join(directory, "train.jsonl"), JSON.generate(image: "missing.ppm", prompt: "sample"))
+      dataset = FluxExample.load_dataset(directory)
+      assert_raises(Errno::ENOENT) { dataset[0] }
+    end
+  end
+
+  def test_augmentation_shuffle_keeps_each_prompt_with_its_source
+    trainer = FluxExample::Trainer.new(nil, nil, OpenStruct.new(num_augmentations: 2))
+    4.times { |i| trainer.latents << MX.array([i]) }
+    2.times do |i|
+      trainer.t5_features << MX.array([i])
+      trainer.clip_features << MX.array([i])
+    end
+    def trainer.rand_perm(_n) = [2, 0, 3, 1]
+
+    images, t5, clip = trainer.iterate(4).next
+    assert_equal [2, 0, 3, 1], images.to_a
+    assert_equal [1, 0, 1, 0], t5.to_a
+    assert_equal t5.to_a, clip.to_a
+  end
+
+  def test_dreambooth_round_trip_saves_only_trainable_adapters
+    pipeline = FluxExample::FluxPipeline.new("dev", hf_download: false, params: @model.params)
+    pipeline.flow.freeze
+    pipeline.linear_to_lora_layers(rank: 2, num_blocks: 1)
+    qkv = pipeline.flow.double_blocks.first.img_attn.qkv
+    qkv.lora_b = MX::Random.normal(qkv.lora_b.shape)
+    Dir.mktmpdir do |directory|
+      options = { output_dir: directory, lora_rank: 2, lora_blocks: 1 }
+      name = "test.safetensors"
+      path = File.join(directory, name)
+      FluxExample::Dreambooth.save_adapters(name, pipeline, options)
+      weights, metadata = MX.load(path, return_metadata: true)
+      refute_empty weights
+      assert weights.keys.all? { |key| key.end_with?(".lora_a", ".lora_b") }
+      assert_equal({ "lora_rank" => "2", "lora_blocks" => "1" }, metadata)
+
+      restored = FluxExample::FluxPipeline.new("dev", hf_download: false, params: @model.params)
+      FluxExample::CLI.load_adapter(restored, path)
+      assert MX.array_equal(qkv.lora_b, restored.flow.double_blocks.first.img_attn.qkv.lora_b)
+      restored.fuse_lora_layers
+      assert_instance_of MLX::NN::Linear, restored.flow.double_blocks.first.img_attn.qkv
     end
   end
 

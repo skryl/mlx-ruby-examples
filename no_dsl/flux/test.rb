@@ -92,7 +92,7 @@ if $PROGRAM_NAME == __FILE__
   raise "T5 token batch mismatch" unless t5_tokens.shape[0] == 1
   raise "CLIP token batch mismatch" unless clip_tokens.shape[0] == 1
 
-  latent_size = [8, 16]
+  latent_size = [4, 8]
   latents = flux.generate_latents(
     "A photo of an astronaut riding a horse on Mars",
     n_images: 2,
@@ -148,14 +148,16 @@ if $PROGRAM_NAME == __FILE__
 
   Dir.mktmpdir("flux-test-") do |dir|
     train_file = File.join(dir, "train.jsonl")
-    File.binwrite(train_file, JSON.generate({ "image" => "missing.ppm", "prompt" => "a sample" }) + "\n")
+    pixels = [64, 128, 192].pack("C*") * (32 * 32)
+    File.binwrite(File.join(dir, "sample.ppm"), "P6\n32 32\n255\n" + pixels)
+    File.binwrite(train_file, JSON.generate({ "image" => "sample.ppm", "prompt" => "a sample" }) + "\n")
 
     dataset = FluxExample.load_dataset(dir)
     trainer = FluxExample::Trainer.new(
       flux,
       dataset,
       OpenStruct.new(
-        resolution: [64, 64],
+        resolution: [32, 32],
         num_augmentations: 2
       )
     )

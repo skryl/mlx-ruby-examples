@@ -1,8 +1,9 @@
 # frozen_string_literal: true
 
-
 require "mlx"
 require "mlx/dsl"
+
+require_relative "../../t5/model"
 
 module FluxExample
   class T5Config
@@ -32,34 +33,11 @@ module FluxExample
         d_model: p.fetch("d_model"),
         feed_forward_proj: p.fetch("feed_forward_proj"),
         tie_word_embeddings: p.fetch("tie_word_embeddings"),
-        d_ff: p["d_ff"],
-        num_decoder_layers: p["num_decoder_layers"],
+        d_ff: p.fetch("d_ff", 4 * p.fetch("d_model")),
+        num_decoder_layers: p.fetch("num_decoder_layers", p.fetch("num_layers")),
         relative_attention_max_distance: p.fetch("relative_attention_max_distance", 128),
         layer_norm_epsilon: p.fetch("layer_norm_epsilon", 1e-6)
       )
-    end
-  end
-
-  class T5EncoderLayer < MLX::NN::Module
-    def initialize(config)
-      super()
-      self.ln1 = MLX::NN::RMSNorm.new(config.d_model, eps: config.layer_norm_epsilon)
-      self.ln2 = MLX::NN::RMSNorm.new(config.d_model, eps: config.layer_norm_epsilon)
-      self.attn = MLX::NN::MultiHeadAttention.new(config.d_model, config.num_heads, bias: false)
-      self.ff1 = MLX::NN::Linear.new(config.d_model, config.d_ff, bias: false)
-      self.ff2 = MLX::NN::Linear.new(config.d_ff, config.d_model, bias: false)
-    end
-
-    def call(x, mask = nil, **kwargs)
-      mask = kwargs[:mask] if kwargs.key?(:mask)
-      y = ln1.call(x)
-      y = attn.call(y, y, y, mask)
-      x = MLX::Core.add(x, y)
-
-      y = ln2.call(x)
-      y = MLX::NN.gelu(ff1.call(y))
-      y = ff2.call(y)
-      MLX::Core.add(x, y)
     end
   end
 
@@ -70,9 +48,8 @@ module FluxExample
       super()
       @config = config
       self.wte = MLX::NN::Embedding.new(config.vocab_size, config.d_model)
-      layer_count = [config.num_layers, 8].min
-      self.layers = Array.new(layer_count) { T5EncoderLayer.new(config) }
-      self.ln = MLX::NN::RMSNorm.new(config.d_model, eps: config.layer_norm_epsilon)
+      # FLUX uses the bidirectional T5 encoder with a shared position bias.
+      self.encoder = T5Example::TransformerEncoder.new(config)
     end
 
     def sanitize(weights)
@@ -92,16 +69,14 @@ module FluxExample
         rename ".layer.1.layer_norm." => ".ln2."
         rename ".layer.2.layer_norm." => ".ln3."
         rename ".final_layer_norm." => ".ln."
+        rename "layers.0.layer.0.SelfAttention.relative_attention_bias." => "relative_attention_bias.embeddings."
         rename ".layer.0.SelfAttention." => ".attention."
         rename ".layer.1.DenseReluDense." => ".dense."
       end
     end
 
     def call(inputs)
-      h = wte.call(inputs)
-      mask = MLX::DSL::Masks.causal(length: h.shape[1], dtype: h.dtype)
-      h = MLX::DSL.run_stack(layers, h, mask: mask)
-      ln.call(h)
+      encoder.call(wte.call(inputs))
     end
   end
 end

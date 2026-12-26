@@ -227,10 +227,10 @@ module T5Example
         values = MLX::Core.concatenate([value_cache, values], 2)
       end
 
-      scores = MLX::Core.matmul(queries, MLX::Core.transpose(keys, [0, 1, 3, 2]))
-      scores = MLX::Core.add(scores, mask.astype(scores.dtype)) unless mask.nil?
-      scores = MLX::Core.softmax(scores.astype(MLX::Core.float32), -1).astype(scores.dtype)
-      values_hat = MLX::Core.matmul(scores, values)
+      # T5 already accounts for attention scaling in its projections.
+      values_hat = MLX::Core::Fast.scaled_dot_product_attention(
+        queries, keys, values, scale: 1.0, mask: mask&.astype(queries.dtype)
+      )
       values_hat = MLX::Core.transpose(values_hat, [0, 2, 1, 3])
       values_hat = MLX::Core.reshape(values_hat, [batch_size, q_len, @num_heads * @head_dim])
       [out_proj.call(values_hat), [keys, values]]

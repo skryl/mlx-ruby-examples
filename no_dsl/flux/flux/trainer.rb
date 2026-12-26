@@ -19,19 +19,17 @@ module FluxExample
     end
 
     def random_crop_resize(img)
-      resolution = args.resolution
-      x = img.respond_to?(:shape) ? img : MLX::Core.array(img)
-      h = x.shape[0]
-      w = x.shape[1]
-
-      target_h = [resolution[1], h].min
-      target_w = [resolution[0], w].min
-
-      y0 = ((h - target_h) / 2.0).floor
-      x0 = ((w - target_w) / 2.0).floor
-      cropped = MLX::Core.slice(x, [y0, x0, 0], [y0 + target_h, x0 + target_w, x.shape[2]])
-
-      resize_nearest(cropped, resolution[1], resolution[0])
+      out_h, out_w = args.resolution
+      image = img.respond_to?(:shape) ? img : MLX::Core.array(img)
+      h, w, channels = image.shape
+      # Randomize the scale and origin independently for each augmentation.
+      a, b, c, d = MLX::Core::Random.uniform(shape: [4]).to_a
+      crop_h = ((0.8 + 0.2 * a) * h).round.clamp([out_h, h].min, h)
+      crop_w = ((0.8 + 0.2 * b) * w).round.clamp([out_w, w].min, w)
+      y = ((h - crop_h) * c).round
+      x = ((w - crop_w) * d).round
+      cropped = MLX::Core.slice(image, [y, x, 0], [y + crop_h, x + crop_w, channels])
+      resize_nearest(cropped, out_h, out_w)
     end
 
     def encode_image(input_img, num_augmentations)
@@ -67,6 +65,9 @@ module FluxExample
     end
 
     def iterate(batch_size)
+      raise ArgumentError, "Expected at least one training image" if latents.empty?
+      raise ArgumentError, "Batch size must be positive" unless batch_size.positive?
+
       xs = MLX::Core.concatenate(latents, 0)
       t5 = MLX::Core.concatenate(t5_features, 0)
       clip = MLX::Core.concatenate(clip_features, 0)
@@ -76,9 +77,8 @@ module FluxExample
       Enumerator.new do |yielder|
         loop do
           perm = rand_perm(latents.length)
-          cond = perm.map { |v| v / n_aug }
           perm.each_slice(batch_size) do |slice|
-            c_slice = slice.map { |i| cond[i] }
+            c_slice = slice.map { |i| i / n_aug }
             x_i = MLX::Core.array(slice, MLX::Core.int32)
             c_i = MLX::Core.array(c_slice, MLX::Core.int32)
             yielder << [MLX::Core.take(xs, x_i, 0), MLX::Core.take(t5, c_i, 0), MLX::Core.take(clip, c_i, 0)]

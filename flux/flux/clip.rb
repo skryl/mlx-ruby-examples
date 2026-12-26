@@ -82,8 +82,7 @@ module FluxExample
 
       self.token_embedding = MLX::NN::Embedding.new(config.vocab_size, config.model_dims)
       self.position_embedding = MLX::NN::Embedding.new(config.max_length, config.model_dims)
-      layer_count = [config.num_layers, 8].min
-      self.layers = Array.new(layer_count) do
+      self.layers = Array.new(config.num_layers) do
         CLIPEncoderLayer.new(config.model_dims, config.num_heads, config.hidden_act)
       end
       self.final_layer_norm = MLX::NN::LayerNorm.new(config.model_dims)

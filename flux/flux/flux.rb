@@ -1,24 +1,25 @@
 # frozen_string_literal: true
 
-require_relative "lora"
-require_relative "sampler"
-require_relative "utils"
+require File.expand_path("lora", File.dirname(__FILE__))
+require File.expand_path("sampler", File.dirname(__FILE__))
+require File.expand_path("utils", File.dirname(__FILE__))
 
 module FluxExample
   class FluxPipeline
     attr_reader :dtype, :name, :t5_padding, :ae, :flow, :clip, :clip_tokenizer, :t5, :t5_tokenizer, :sampler
 
-    def initialize(name, t5_padding: true, hf_download: true, python_bin: ENV.fetch("PYTHON_BIN", "python3"))
+    def initialize(name, t5_padding: true, hf_download: true, model_dir: nil,
+                   python_bin: ENV.fetch("PYTHON_BIN", "python3"), params: nil, ae_params: nil)
       @dtype = MLX::Core.bfloat16
       @name = FluxExample.resolve_model_name(name)
       @t5_padding = t5_padding
 
-      @ae = FluxExample.load_ae(@name, hf_download_enabled: hf_download, python_bin: python_bin)
-      @flow = FluxExample.load_flow_model(@name, hf_download_enabled: hf_download, python_bin: python_bin)
-      @clip = FluxExample.load_clip(@name)
-      @clip_tokenizer = FluxExample.load_clip_tokenizer(@name)
-      @t5 = FluxExample.load_t5(@name)
-      @t5_tokenizer = FluxExample.load_t5_tokenizer(@name)
+      @assets = Assets.new(@name, hf_download_enabled: hf_download, model_dir: model_dir, python_bin: python_bin)
+      @ae = @assets.autoencoder(params: ae_params)
+      @flow = @assets.flow(params: params)
+      @clip_tokenizer = @assets.clip_tokenizer
+      @t5_tokenizer = @assets.t5_tokenizer
+      reload_text_encoders
       @sampler = FluxSampler.new(@name)
     end
 
@@ -27,8 +28,8 @@ module FluxExample
     end
 
     def reload_text_encoders
-      @t5 = FluxExample.load_t5(name)
-      @clip = FluxExample.load_clip(name)
+      @t5 = @assets.t5
+      @clip = @assets.clip
     end
 
     def tokenize(text)
@@ -210,11 +211,12 @@ module FluxExample
     end
 
     def linear_to_lora_layers(rank: 8, num_blocks: -1)
+      raise ArgumentError, "LoRA rank must be positive" unless rank.positive?
+      raise ArgumentError, "LoRA block count must be positive or -1" unless num_blocks == -1 || num_blocks.positive?
+
       all_blocks = (flow.double_blocks + flow.single_blocks).reverse
       nb = (num_blocks.positive? ? num_blocks : all_blocks.length)
       all_blocks.first(nb).each do |block|
-        next unless block.respond_to?(:named_modules)
-
         loras = []
         block.named_modules.each do |module_name, module_obj|
           if module_obj.is_a?(MLX::NN::Linear)
@@ -229,8 +231,6 @@ module FluxExample
 
     def fuse_lora_layers
       fused = []
-      return unless flow.respond_to?(:named_modules)
-
       flow.named_modules.each do |module_name, module_obj|
         fused << [module_name, module_obj.fuse] if module_obj.is_a?(LoRALinear) && module_obj.respond_to?(:fuse)
       end
