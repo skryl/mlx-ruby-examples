@@ -4,6 +4,7 @@ require "optparse"
 require "time"
 
 require_relative "../support/device"
+require_relative "../support/training_checkpoint"
 require_relative "mnist"
 
 module MnistExample
@@ -168,10 +169,11 @@ module MnistExample
       end
 
       run_bundle_path = options[:run_bundle_path]
-      resume_source = options[:resume_from]
+      resume_source = TrainingCheckpoint.resolve(options[:resume_from])
       artifact_kwargs = {}
-      artifact_kwargs[:resume] = resume_source unless resume_source.nil? || resume_source.empty?
+      artifact_kwargs[:resume] = resume_source if resume_source
       unless run_bundle_path.nil? || run_bundle_path.empty?
+        artifact_kwargs[:checkpoint] = { path: TrainingCheckpoint.for_bundle(run_bundle_path), strategy: :latest }
         artifact_kwargs[:run_bundle] = {
           enabled: true,
           path: run_bundle_path,

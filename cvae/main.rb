@@ -162,7 +162,7 @@ module CvaeExample
       puts format("Number of trainable params: %.4f M", num_params / 1e6)
 
       optimizer = MLX::Optimizers::AdamW.new(learning_rate: options[:lr])
-      trainer = model.trainer(optimizer: optimizer) do |image:|
+      trainer = model.trainer(optimizer: optimizer) do |image:, **|
         loss_fn(model, image)
       end
       trainer.artifact_policy(

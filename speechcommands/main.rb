@@ -6,6 +6,7 @@ require "tmpdir"
 require "time"
 
 require_relative "../support/device"
+require_relative "../support/training_checkpoint"
 require_relative "dataset"
 require_relative "kwt"
 
@@ -247,9 +248,7 @@ module SpeechcommandsExample
 
       model
     ensure
-      if created_temp_checkpoint && !best_ckpt.nil? && File.exist?(best_ckpt)
-        File.delete(best_ckpt)
-      end
+      TrainingCheckpoint.remove_temporary(best_ckpt) if created_temp_checkpoint && best_ckpt
     end
   end
 end

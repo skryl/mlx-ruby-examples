@@ -53,8 +53,15 @@ bundle exec ruby no_dsl/mnist/main.rb --synthetic --compile --epochs 2 --train-s
 ## DSL Notes
 
 - `main.rb` uses `MLX::DSL.experiment` + `MLX::DSL::Trainer` with `MLX::DSL::Data` pipelines.
-- `--run-bundle PATH` enables auto-saving DSL run bundles.
-- `--resume-from SOURCE` resumes from a checkpoint path or run-bundle path.
+- `--run-bundle PATH` writes the DSL report and a checkpoint at `PATH.safetensors`.
+- `--resume-from SOURCE` accepts the report or checkpoint path. Keep the
+  checkpoint's `.mlxmeta.json` sidecar with it to restore the optimizer and
+  epoch count. Set `--epochs` to the new total number of epochs.
+
+```bash
+bundle exec ruby mnist/main.rb --synthetic --epochs 1 --run-bundle tmp/mnist.json
+bundle exec ruby mnist/main.rb --synthetic --epochs 2 --resume-from tmp/mnist.json
+```
 
 Run on GPU:
 

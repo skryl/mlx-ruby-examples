@@ -18,6 +18,17 @@ class MnistModelTest < Minitest::Test
         hidden_dim: 8, learning_rate: 0.05
       }
       eager = MnistExample::Train.run(options)
+      if ARGV.first == "mnist/main.rb"
+        require "tmpdir"
+        Dir.mktmpdir do |directory|
+          path = File.join(directory, "run.json")
+          MnistExample::Train.run(options.merge(epochs: 1, run_bundle_path: path))
+          resumed = MnistExample::Train.run(options.merge(resume_from: path))
+          eager.layers.zip(resumed.layers).each do |expected, actual|
+            abort "Resume lost checkpoint weights" unless MLX::Core.allclose(expected.weight, actual.weight)
+          end
+        end
+      end
       compiled = MnistExample::Train.run(options.merge(compile: true))
       eager.layers.zip(compiled.layers).each do |expected, actual|
         %i[weight bias].each do |name|

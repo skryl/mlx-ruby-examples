@@ -6,6 +6,7 @@ require "tmpdir"
 require "time"
 
 require_relative "../support/device"
+require_relative "../support/training_checkpoint"
 require_relative "datasets"
 require_relative "gcn"
 
@@ -75,7 +76,12 @@ module GcnExample
       MLX::Core.eval(gcn.parameters)
 
       optimizer = MLX::Optimizers::Adam.new(learning_rate: options[:lr])
+      run_bundle_path = options[:run_bundle_path]
       best_ckpt = options[:best_ckpt]
+      best_ckpt = File.expand_path(best_ckpt) unless best_ckpt.to_s.empty?
+      if best_ckpt.to_s.empty? && !run_bundle_path.to_s.empty?
+        best_ckpt = TrainingCheckpoint.for_bundle(run_bundle_path)
+      end
       created_temp_checkpoint = false
       if best_ckpt.nil? || best_ckpt.empty?
         best_ckpt = File.join(Dir.tmpdir, "gcn_best_#{SecureRandom.hex(8)}.npz")
@@ -92,9 +98,8 @@ module GcnExample
         },
         retention: { keep_last_n: 1 }
       }
-      resume_source = options[:resume_from]
-      artifact_kwargs[:resume] = resume_source unless resume_source.nil? || resume_source.empty?
-      run_bundle_path = options[:run_bundle_path]
+      resume_source = TrainingCheckpoint.resolve(options[:resume_from])
+      artifact_kwargs[:resume] = resume_source if resume_source
       unless run_bundle_path.nil? || run_bundle_path.empty?
         artifact_kwargs[:run_bundle] = {
           enabled: true,
@@ -183,9 +188,7 @@ module GcnExample
 
       gcn
     ensure
-      if created_temp_checkpoint && !best_ckpt.nil? && File.exist?(best_ckpt)
-        File.delete(best_ckpt)
-      end
+      TrainingCheckpoint.remove_temporary(best_ckpt) if created_temp_checkpoint && best_ckpt
     end
   end
 end

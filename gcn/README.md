@@ -39,8 +39,10 @@ The first real run prepares `gcn/data/cora_processed.npz`.
 - Training/validation orchestration in `main.rb` is DSL-first (`MLX::DSL::Trainer` + split plans/dataflow profiles).
 - Best-checkpoint behavior is managed by DSL artifact policy (no manual best-metric loop).
 - Optional artifact/resume flags:
-  - `--run-bundle PATH`
-  - `--resume-from SOURCE`
+  - `--run-bundle PATH` saves the report and preserves the best checkpoint at
+    `PATH.safetensors` unless `--best-ckpt` selects another location.
+  - `--resume-from SOURCE` accepts a bundle or native checkpoint. Keep the
+    checkpoint's `.mlxmeta.json` sidecar to restore optimizer and epoch state.
   - `--best-ckpt PATH`
 
 ## Test
