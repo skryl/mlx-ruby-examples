@@ -62,8 +62,10 @@ module Wan
       unless x.ndim == 4 && patch_size.each_with_index.all? { |size, i| (x.shape[i] % size).zero? }
         raise ArgumentError, "Latent dimensions must be divisible by patch_size"
       end
-      if @image ? !(clip_fea && first_frame) : (clip_fea || first_frame)
-        raise ArgumentError, "Image conditioning requires both CLIP features and a first frame on i2v"
+      if @image
+        raise ArgumentError, "Image conditioning requires CLIP features and a first frame" unless clip_fea && first_frame
+      elsif clip_fea || first_frame
+        raise ArgumentError, "Use the i2v model for image conditioning"
       end
 
       x = MX.concatenate([x, first_frame], axis: -1) if first_frame

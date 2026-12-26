@@ -19,4 +19,5 @@
 -r stable_diffusion/requirements.txt
 -r t5/requirements.txt
 -r transformer_lm/requirements.txt
+-r video/wan2.1/requirements.txt
 -r whisper/requirements.txt

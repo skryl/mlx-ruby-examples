@@ -1,0 +1,6 @@
+huggingface_hub
+numpy
+Pillow>=9.1
+safetensors
+tokenizers
+torch>=2.6
