@@ -13,15 +13,30 @@ if $PROGRAM_NAME == __FILE__
   end
   parser.parse!
 
-  benchmark_enabled = ENV["MLX_BENCHMARK"] == "1"
-  if benchmark_enabled
-    BenchmarkParity.prime_backend!
-    benchmark_started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-  end
+  benchmark_started_at = BenchmarkParity.start
 
   MLX::Core.random_seed(options[:seed])
 
   sd = StableDiffusionExample::StableDiffusion.new(float16: false)
+
+  if benchmark_started_at
+    unet_cfg = sd.unet.config
+    x = MLX::Core.random_uniform([1, 16, 16, unet_cfg.in_channels], -1.0, 1.0, MLX::Core.float32)
+    timestep = MLX::Core.array([1.0], MLX::Core.float32)
+    cross_attn_dim = unet_cfg.cross_attention_dim.is_a?(Array) ? unet_cfg.cross_attention_dim.first : unet_cfg.cross_attention_dim
+    encoder_x = MLX::Core.random_uniform([1, 4, cross_attn_dim], -1.0, 1.0, MLX::Core.float32)
+
+    y = sd.unet.call(x, timestep, encoder_x: encoder_x)
+    MLX::Core.eval(y)
+    BenchmarkParity.report!(
+      benchmark_started_at,
+      model_id: "stable_diffusion",
+      inputs: { x: x, timestep: timestep, encoder_x: encoder_x },
+      outputs: { y: y }
+    )
+    exit 0
+  end
+
   latent = nil
   sd.generate_latents(
     "a red cube",
@@ -74,30 +89,6 @@ if $PROGRAM_NAME == __FILE__
   end
   MLX::Core.eval(latent_xl)
   raise "StableDiffusionXL latent shape mismatch #{latent_xl.shape.inspect}" unless latent_xl.shape == [1, 8, 8, sdxl.autoencoder.latent_channels]
-
-  if benchmark_enabled
-    unet_cfg = sd.unet.config
-    x = MLX::Core.random_uniform([1, 16, 16, unet_cfg.in_channels], -1.0, 1.0, MLX::Core.float32)
-    timestep = MLX::Core.array([1.0], MLX::Core.float32)
-    cross_attn_dim = unet_cfg.cross_attention_dim.is_a?(Array) ? unet_cfg.cross_attention_dim.first : unet_cfg.cross_attention_dim
-    encoder_x = MLX::Core.random_uniform([1, 4, cross_attn_dim], -1.0, 1.0, MLX::Core.float32)
-    y = sd.unet.call(x, timestep, encoder_x: encoder_x)
-    MLX::Core.eval(y)
-
-    if ENV["MLX_BENCHMARK_DRYRUN"] == "1"
-      exit 0
-    end
-    benchmark_parity_started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-    BenchmarkParity.validate!(
-      model_id: "stable_diffusion",
-      inputs: { x: x, timestep: timestep, encoder_x: encoder_x },
-      outputs: { y: y },
-      python_bin: ENV.fetch("PYTHON_BIN", "python3")
-    )
-    benchmark_parity_elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - benchmark_parity_started_at
-    benchmark_elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - benchmark_started_at - benchmark_parity_elapsed
-    puts format("BENCHMARK_SECONDS=%.9f", benchmark_elapsed)
-  end
 
   puts "Tests pass :)"
 end

@@ -19,6 +19,24 @@ module BenchmarkParity
 
   module_function
 
+  def start
+    return unless ENV["MLX_BENCHMARK"] == "1"
+
+    prime_backend!
+    Process.clock_gettime(Process::CLOCK_MONOTONIC)
+  end
+
+  # Stop the timer immediately after the measured forward pass. Validation
+  # serializes the arrays and calls Python, so it belongs outside the timing.
+  def report!(started_at, model_id:, inputs:, outputs:)
+    return if ENV["MLX_BENCHMARK_DRYRUN"] == "1"
+
+    elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_at
+    validate!(model_id: model_id, inputs: inputs, outputs: outputs)
+    puts format("BENCHMARK_SECONDS=%.9f", elapsed)
+    puts "Tests pass :)"
+  end
+
   def prime_backend!
     return if @backend_primed
 
@@ -136,8 +154,8 @@ module BenchmarkParity
     value.respond_to?(:to_a) && value.respond_to?(:shape) && !value.is_a?(Array)
   end
 
-  def python_signatures(model_id:, python_bin:, inputs_payload: nil, device: "gpu")
-    python_cmd = Shellwords.split(python_bin.to_s)
+  def python_signatures(model_id:, python_bin:, inputs_payload: nil, device: "cpu")
+    python_cmd = File.executable?(python_bin.to_s) ? [python_bin.to_s] : Shellwords.split(python_bin.to_s)
     raise ArgumentError, "PYTHON_BIN must not be empty" if python_cmd.empty?
 
     command = python_cmd + [
@@ -151,7 +169,7 @@ module BenchmarkParity
 
     input_file = nil
     if inputs_payload
-      input_file = Tempfile.new(["benchmark_inputs_", ".json"], ROOT.to_s)
+      input_file = Tempfile.new(["benchmark_inputs_", ".json"])
       input_file.write(JSON.generate(inputs_payload))
       input_file.flush
       command += ["--inputs-json-file", input_file.path]
@@ -179,9 +197,10 @@ module BenchmarkParity
 
   def normalized_device(raw)
     device = raw.to_s.strip.downcase
-    return "cpu" if device == "cpu"
+    return MLX::Core.default_device == MLX::Core.gpu ? "gpu" : "cpu" if device.empty?
+    return device if %w[cpu gpu].include?(device)
 
-    "gpu"
+    raise ArgumentError, "Unknown benchmark device: #{raw.inspect}"
   end
 
   def first_shape_diff(left, right, path = "$")

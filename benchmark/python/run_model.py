@@ -320,10 +320,8 @@ def sync_tree(mx, value):
         for item in vars(value).values():
             sync_tree(mx, item)
         return
-    try:
+    if isinstance(value, mx.array):
         mx.eval(value)
-    except Exception:
-        pass
 
 
 def quantize_float(value: float) -> float:
@@ -602,9 +600,8 @@ def bench_encodec(root: Path, inputs=None):
         install_deterministic_mx_random(mx)
         import encodec
 
-        # Encodec's custom LSTM kernel is GPU-only in mlx-examples.
-        # For CPU benchmarks/parity, disable LSTM layers in this tiny benchmark config.
-        num_lstm_layers = 0 if "cpu" in str(mx.default_device()).lower() else 1
+        # The upstream EnCodec LSTM uses a custom Metal kernel.
+        num_lstm_layers = 1 if mx.metal.is_available() and mx.default_device() == mx.gpu else 0
 
         cfg = types.SimpleNamespace(
             use_causal_conv=True,
@@ -632,6 +629,7 @@ def bench_encodec(root: Path, inputs=None):
             normalize=True,
         )
         model = encodec.EncodecModel(cfg)
+        reinitialize_module(mx, model, low=-0.04, high=0.04)
 
         x = as_mx_array(
             mx,
@@ -648,7 +646,8 @@ def bench_encodec(root: Path, inputs=None):
             mx.bool_,
         )
         codes, scales = model.encode(x, mask, bandwidth=3.0)
-        sync_tree(mx, (codes, scales))
+        decoded = model.decode(codes, scales, mask)
+        sync_tree(mx, (codes, scales, decoded))
         return {
             "inputs": {
                 "audio": x,
@@ -657,6 +656,7 @@ def bench_encodec(root: Path, inputs=None):
             "outputs": {
                 "codes": codes,
                 "scales": scales,
+                "decoded": decoded,
             },
         }
 
@@ -670,22 +670,22 @@ def bench_flux(root: Path, inputs=None):
 
         params = flux_model.FluxParams(
             in_channels=64,
-            vec_in_dim=768,
-            context_in_dim=1024,
-            hidden_size=512,
+            vec_in_dim=32,
+            context_in_dim=48,
+            hidden_size=64,
             mlp_ratio=2.0,
-            num_heads=8,
-            depth=4,
-            depth_single_blocks=4,
-            axes_dim=[8, 28, 28],
+            num_heads=4,
+            depth=2,
+            depth_single_blocks=2,
+            axes_dim=[4, 6, 6],
             theta=10_000,
             qkv_bias=True,
             guidance_embed=False,
         )
         model = flux_model.Flux(params)
-        reinitialize_module(mx, model)
+        reinitialize_module(mx, model, low=-0.1, high=0.1)
         sampler = flux_sampler.FluxSampler("flux-schnell")
-        dtype = mx.bfloat16
+        dtype = mx.float32
 
         if provided_value(inputs, "x0") is not None:
             x0_payload = as_mx_array(mx, provided_value(inputs, "x0"), mx.float32)
@@ -744,9 +744,8 @@ def bench_flux(root: Path, inputs=None):
             timesteps=t,
             guidance=guidance,
         )
-        sync_tree(mx, pred)
-        loss = mx.array(0.125, mx.float32)
-        sync_tree(mx, loss)
+        loss = mx.mean(mx.square(pred + img - eps))
+        mx.eval(pred, loss)
         return {
             "inputs": {
                 "x0": x0_payload,
@@ -754,7 +753,7 @@ def bench_flux(root: Path, inputs=None):
                 "t5_feat": txt_payload,
                 "clip_feat": y_payload,
             },
-            "outputs": {"loss": loss},
+            "outputs": {"pred": pred, "loss": loss},
         }
 
 
@@ -1421,6 +1420,31 @@ def bench_transformer_lm(root: Path, inputs=None):
         }
 
 
+def bench_wan(root: Path, inputs=None):
+    with model_dir(root, "video/wan2.1"):
+        import mlx.core as mx
+
+        install_deterministic_mx_random(mx)
+        wan = import_module_without_package_init("wan", Path("wan").resolve(), "model")
+        model = wan.WanModel(
+            in_dim=4, out_dim=4, dim=24, ffn_dim=48, freq_dim=8, text_dim=12,
+            num_heads=2, num_layers=1, text_len=4,
+        )
+        reinitialize_module(mx, model)
+        if inputs is None:
+            x = mx.random.uniform(-1.0, 1.0, shape=(2, 4, 4, 4))
+            t = mx.array([1.0])
+            context = mx.random.uniform(-1.0, 1.0, shape=(4, 12))
+        else:
+            x, t, context = (mx.array(inputs[key]) for key in ("x", "t", "context"))
+        y, residual = model(x, t, context)
+        mx.eval(y, residual)
+        return {
+            "inputs": {"x": x, "t": t, "context": context},
+            "outputs": {"y": y, "residual": residual},
+        }
+
+
 def bench_whisper(root: Path, inputs=None):
     with model_dir(root, "whisper"):
         import mlx.core as mx
@@ -1494,6 +1518,7 @@ BENCHES = {
     "stable_diffusion": bench_stable_diffusion,
     "t5": bench_t5,
     "transformer_lm": bench_transformer_lm,
+    "video/wan2.1": bench_wan,
     "whisper": bench_whisper,
 }
 
@@ -1505,7 +1530,7 @@ def parse_args():
     parser.add_argument(
         "--device",
         choices=("cpu", "gpu"),
-        default="gpu",
+        default="cpu",
         help="Execution device for benchmark/parity run",
     )
     parser.add_argument("--warmup", type=int, default=0, help="Warmup iterations")
@@ -1542,10 +1567,10 @@ def main():
 
     import mlx.core as mx
 
-    if args.device == "cpu":
-        mx.set_default_device(mx.cpu)
-    else:
-        mx.set_default_device(mx.gpu)
+    device = getattr(mx, args.device)
+    if not mx.is_available(device):
+        raise RuntimeError(f"Python MLX does not support device {args.device}")
+    mx.set_default_device(device)
 
     np.random.seed(0)
     fn = BENCHES[args.model]

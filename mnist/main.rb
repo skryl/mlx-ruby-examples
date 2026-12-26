@@ -3,6 +3,8 @@
 require "optparse"
 require "time"
 
+require_relative "../support/device"
+require_relative "../support/training_checkpoint"
 require_relative "mnist"
 
 module MnistExample
@@ -42,12 +44,14 @@ module MnistExample
       MLX::Core.mean(MLX::NN::Losses.cross_entropy(logits, y))
     end
 
-    def accuracy(model, x, y)
+    def accuracy_tensor(model, x, y)
       logits = model.call(x)
       preds = MLX::Core.argmax(logits, -1)
-      acc = MLX::Core.mean(MLX::Core.equal(preds, y))
-      MLX::Core.eval(acc)
-      acc.item.to_f
+      MLX::Core.mean(MLX::Core.equal(preds, y))
+    end
+
+    def accuracy(model, x, y)
+      accuracy_tensor(model, x, y).item.to_f
     end
 
     def batch_iterate(batch_size, x, y, rng:)
@@ -99,7 +103,7 @@ module MnistExample
         raise ArgumentError, "--dataset must be one of #{DATASETS.join(', ')}"
       end
 
-      MLX::Core.set_default_device(MLX::Core.cpu) if options[:cpu]
+      ExampleDevice.apply!(options)
       MLX::Core.random_seed(options[:seed])
 
       train_images, train_labels, test_images, test_labels = Dataset.public_send(
@@ -118,8 +122,13 @@ module MnistExample
         hidden_dim: options[:hidden_dim],
         output_dim: 10
       )
+      evaluate = ->(x, y) { accuracy_tensor(model, x, y) }
+      evaluate = MLX::Core.compile(evaluate, inputs: model.state) if options[:compile]
       optimizer = MLX::Optimizers::SGD.new(learning_rate: options[:learning_rate])
-      trainer = model.trainer(optimizer: optimizer) do |x:, y:|
+      # The trainer owns the optimizer step. Capture model weights as inputs
+      # so the compiled loss and gradients see each update.
+      compilation = options[:compile] ? { inputs: model.state } : false
+      trainer = model.trainer(optimizer: optimizer, compile: compilation) do |x:, y:|
         loss_fn(model, x, y)
       end
 
@@ -130,7 +139,7 @@ module MnistExample
       trainer.after_epoch do |ctx|
         epoch = ctx.fetch(:epoch)
         started_at = epoch_started_at.fetch(epoch, Process.clock_gettime(Process::CLOCK_MONOTONIC))
-        test_acc = accuracy(model, test_images, test_labels)
+        test_acc = evaluate.call(test_images, test_labels).item.to_f
         puts format(
           "Epoch %d: Train loss %.4f | Test accuracy %.3f | Time %.3f (s)",
           epoch,
@@ -160,10 +169,11 @@ module MnistExample
       end
 
       run_bundle_path = options[:run_bundle_path]
-      resume_source = options[:resume_from]
+      resume_source = TrainingCheckpoint.resolve(options[:resume_from])
       artifact_kwargs = {}
-      artifact_kwargs[:resume] = resume_source unless resume_source.nil? || resume_source.empty?
+      artifact_kwargs[:resume] = resume_source if resume_source
       unless run_bundle_path.nil? || run_bundle_path.empty?
+        artifact_kwargs[:checkpoint] = { path: TrainingCheckpoint.for_bundle(run_bundle_path), strategy: :latest }
         artifact_kwargs[:run_bundle] = {
           enabled: true,
           path: run_bundle_path,
@@ -194,7 +204,6 @@ end
 
 if $PROGRAM_NAME == __FILE__
   options = {
-    cpu: true,
     dataset: "mnist",
     num_layers: 2,
     hidden_dim: 32,
@@ -213,8 +222,8 @@ if $PROGRAM_NAME == __FILE__
 
   parser = OptionParser.new do |opts|
     opts.banner = "Usage: ruby mnist/main.rb [options]"
-    opts.on("--gpu", "Use Metal back-end") { options[:cpu] = false }
-    opts.on("--cpu", "Force CPU") { options[:cpu] = true }
+    ExampleDevice.add_options(opts, options)
+    opts.on("--compile", "Compile the training and evaluation graphs") { options[:compile] = true }
     opts.on("--dataset NAME", String, "Dataset: #{MnistExample::Train::DATASETS.join(', ')}") { |v| options[:dataset] = v }
     opts.on("--num-layers N", Integer, "Number of hidden layers") { |v| options[:num_layers] = v }
     opts.on("--hidden-dim N", Integer, "Hidden dimension") { |v| options[:hidden_dim] = v }

@@ -1,53 +1,42 @@
-# EnCodec (MLX Ruby + DSL)
+# EnCodec
 
-Ruby/DSL port of `mlx-examples/encodec`.
-
-## Files
-
-- `encodec.rb`: EnCodec model/config, processor, quantizer, and pretrained-loading helpers.
-- `utils.rb`: audio I/O utilities (`save_audio`, `load_audio`) with FFmpeg-based decoding.
-- `example.rb`: encode/decode demo script.
-- `convert.rb`: checkpoint conversion utility.
-- `test.rb`: local model/preprocess/quantizer/audio utility tests.
-- `python/snapshot_download.py`: Hugging Face snapshot bridge used by Ruby scripts.
-- `python/upload_to_hub.py`: optional Hugging Face upload bridge for converted checkpoints.
-
-## Setup
-
-Install optional Python dependencies used by bridge scripts:
+The Ruby implementations support convolution, transposed convolution, LSTM
+layers, weight normalization and time group normalization. Start with small
+local models that need no downloaded weights.
 
 ```bash
-pip install -r encodec/requirements.txt
+bundle exec ruby encodec/test.rb
+bundle exec ruby no_dsl/encodec/test.rb
 ```
 
-Install FFmpeg to enable `load_audio`:
+The Python reference uses a custom Metal kernel for its LSTM. CPU comparisons
+exercise convolution and quantization. The Ruby checks also run recurrent
+layers on CPU.
+
+## Convert a checkpoint
+
+Provide a Transformers directory containing `config.json` and a single
+`model.safetensors` file, a Hugging Face repository ID or a variant such
+as `24khz`, `32khz` or `48khz`. Install the download dependency in a virtual
+environment for remote models.
 
 ```bash
-brew install ffmpeg
+python -m pip install -r encodec/requirements.txt
+bundle exec ruby encodec/convert.rb --model 48khz --dtype float32 \
+  --output encodec/mlx_models/encodec
 ```
 
-## Convert Checkpoint
+The converter folds weight normalization, changes convolution kernel layouts
+and merges LSTM biases. Keep the resulting config and weights together.
+
+## Reconstruct audio
+
+Both commands load the converted model. The first uses a second of synthetic
+samples. The second reads a file and requires `ffmpeg` on your PATH.
 
 ```bash
-ruby encodec/convert.rb --model 48khz --dtype float32 --output encodec/mlx_models/encodec
-```
-
-## Run Example
-
-With synthetic audio:
-
-```bash
-ruby encodec/example.rb --seconds 1.0 --output encodec/reconstructed.wav
-```
-
-With an input audio file:
-
-```bash
-ruby encodec/example.rb --input path/to/audio.wav --output encodec/reconstructed.wav --bandwidth 3.0
-```
-
-## Test
-
-```bash
-ruby encodec/test.rb
+bundle exec ruby encodec/example.rb --model encodec/mlx_models/encodec \
+  --seconds 1.0 --output encodec/synthetic.wav
+bundle exec ruby encodec/example.rb --model encodec/mlx_models/encodec \
+  --input path/to/audio.wav --bandwidth 3.0 --output encodec/reconstructed.wav
 ```

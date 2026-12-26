@@ -2,8 +2,8 @@
 
 require "optparse"
 
-require_relative "stable_diffusion"
-require_relative "txt2image"
+require File.expand_path("stable_diffusion", File.dirname(__FILE__))
+require File.expand_path("txt2image", File.dirname(__FILE__))
 
 module StableDiffusionExample
   module CLI

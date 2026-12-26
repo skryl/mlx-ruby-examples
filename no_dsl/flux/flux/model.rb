@@ -1,11 +1,9 @@
 # frozen_string_literal: true
 
-dsl_lib = File.join(File.expand_path("../..", __dir__), "codex-dsl", "lib")
-$LOAD_PATH.unshift(dsl_lib) unless $LOAD_PATH.include?(dsl_lib)
-
 require "mlx"
 
 require_relative "layers"
+require_relative "sharding"
 
 module FluxExample
   class FluxParams
@@ -52,6 +50,8 @@ module FluxExample
   end
 
   class Flux < MLX::NN::Module
+    include Sharding
+
     attr_reader :params, :in_channels, :out_channels, :hidden_size
 
     def initialize(params)
@@ -109,10 +109,6 @@ module FluxExample
         new_weights[key] = w
       end
       new_weights
-    end
-
-    def shard(_group = nil)
-      # no-op in this Ruby conversion
     end
 
     def call(img:, img_ids:, txt:, txt_ids:, timesteps:, y:, guidance: nil)

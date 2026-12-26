@@ -1,1 +1,0 @@
-/Users/skryl/Documents/dev/projects/mlx-ruby-examples/codex-examples/llms/gguf_llm/generate.rb

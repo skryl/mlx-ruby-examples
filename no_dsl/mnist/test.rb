@@ -13,11 +13,7 @@ if $PROGRAM_NAME == __FILE__
   end
   parser.parse!
 
-  benchmark_enabled = ENV["MLX_BENCHMARK"] == "1"
-  if benchmark_enabled
-    BenchmarkParity.prime_backend!
-    benchmark_started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-  end
+  benchmark_started_at = BenchmarkParity.start
 
   MLX::Core.random_seed(options[:seed])
   rng = Random.new(options[:seed])
@@ -41,15 +37,21 @@ if $PROGRAM_NAME == __FILE__
   MLX::Core.eval(logits)
   raise "Forward shape mismatch: #{logits.shape.inspect}" unless logits.shape == [16, 10]
 
+  if benchmark_started_at
+    BenchmarkParity.report!(
+      benchmark_started_at,
+      model_id: "mnist",
+      inputs: { sample_x: sample_x },
+      outputs: { logits: logits }
+    )
+    exit 0
+  end
+
   optimizer = MLX::Optimizers::SGD.new(learning_rate: 0.1)
-  loss_and_grad_fn = MLX::NN.value_and_grad(
-    model,
-    ->(x, y) { MnistExample::Train.loss_fn(model, x, y) }
-  )
+  step = MnistExample::Train.training_step(model, optimizer)
 
   before = MLX::Core.array(model.layers.first.weight.to_a, model.layers.first.weight.dtype)
-  loss, grads = loss_and_grad_fn.call(sample_x, sample_y)
-  optimizer.update(model, grads)
+  loss = step.call(sample_x, sample_y)
   MLX::Core.eval(loss, model.parameters, optimizer.state)
   raise "Training loss is not finite" unless loss.item.finite?
 
@@ -63,7 +65,7 @@ if $PROGRAM_NAME == __FILE__
     train_x,
     train_y,
     batch_size: 32,
-    loss_and_grad_fn: loss_and_grad_fn,
+    step: step,
     optimizer: optimizer,
     rng: rng
   )
@@ -71,22 +73,6 @@ if $PROGRAM_NAME == __FILE__
 
   acc = MnistExample::Train.accuracy(model, test_x, test_y)
   raise "Accuracy out of range: #{acc}" unless acc >= 0.0 && acc <= 1.0
-
-  if benchmark_enabled
-    if ENV["MLX_BENCHMARK_DRYRUN"] == "1"
-      exit 0
-    end
-    benchmark_parity_started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-    BenchmarkParity.validate!(
-      model_id: "mnist",
-      inputs: { sample_x: sample_x },
-      outputs: { logits: logits },
-      python_bin: ENV.fetch("PYTHON_BIN", "python3")
-    )
-    benchmark_parity_elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - benchmark_parity_started_at
-    benchmark_elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - benchmark_started_at - benchmark_parity_elapsed
-    puts format("BENCHMARK_SECONDS=%.9f", benchmark_elapsed)
-  end
 
   puts "Tests pass :)"
 end

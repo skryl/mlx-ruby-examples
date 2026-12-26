@@ -1,3 +1,7 @@
-mlx>=0.8.0
+mlx==0.33.0; sys_platform != "linux"
+mlx[cpu]==0.33.0; sys_platform == "linux"
 numpy
 huggingface_hub
+sentencepiece
+Pillow
+datasets

@@ -4,6 +4,7 @@ require "optparse"
 require "pathname"
 require "time"
 
+require_relative "../../support/device"
 require_relative "dataset"
 require_relative "vae"
 
@@ -126,11 +127,11 @@ module CvaeExample
     end
 
     def run(options)
-      MLX::Core.set_default_device(MLX::Core.cpu) if options[:cpu]
+      ExampleDevice.apply!(options)
       MLX::Core.random_seed(options[:seed])
 
       puts "Options:"
-      puts "  Device: #{options[:cpu] ? 'CPU' : 'GPU'}"
+      puts "  Device: #{MLX::Core.default_device.type.upcase}"
       puts "  Seed: #{options[:seed]}"
       puts "  Batch size: #{options[:batch_size]}"
       puts "  Max filters: #{options[:max_filters]}"
@@ -197,7 +198,6 @@ end
 
 if $PROGRAM_NAME == __FILE__
   options = {
-    cpu: false,
     seed: 0,
     batch_size: 128,
     max_filters: 64,
@@ -217,7 +217,7 @@ if $PROGRAM_NAME == __FILE__
 
   parser = OptionParser.new do |opts|
     opts.banner = "Usage: ruby cvae/main.rb [options]"
-    opts.on("--cpu", "Use CPU instead of GPU acceleration") { options[:cpu] = true }
+    ExampleDevice.add_options(opts, options)
     opts.on("--seed N", Integer, "Random seed") { |v| options[:seed] = v }
     opts.on("--batch-size N", Integer, "Batch size for training") { |v| options[:batch_size] = v }
     opts.on("--max-filters N", Integer, "Maximum number of convolution filters") { |v| options[:max_filters] = v }

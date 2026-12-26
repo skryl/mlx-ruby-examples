@@ -4,10 +4,6 @@ require "json"
 require "open3"
 require "pathname"
 
-ROOT = File.expand_path("../..", __dir__)
-DSL_LIB = File.join(ROOT, "codex-dsl", "lib")
-$LOAD_PATH.unshift(DSL_LIB) unless $LOAD_PATH.include?(DSL_LIB)
-
 require "mlx"
 
 require_relative "utils"
@@ -261,10 +257,10 @@ module GGUFLLM
       "num_hidden_layers" => scalar(metadata.fetch("llama.block_count")),
       "num_attention_heads" => scalar(metadata.fetch("llama.attention.head_count")),
       "intermediate_size" => scalar(metadata.fetch("llama.feed_forward_length")),
-      "num_key_value_heads" => scalar(metadata.fetch("llama.attention.head_count_kv")),
+      "num_key_value_heads" => scalar(metadata.fetch("llama.attention.head_count_kv") { metadata.fetch("llama.attention.head_count") }),
       "rms_norm_eps" => scalar(metadata.fetch("llama.attention.layer_norm_rms_epsilon")),
       "vocab_size" => token_list.length,
-      "rope_theta" => scalar(metadata.fetch("llama.rope.freq_base")),
+      "rope_theta" => scalar(metadata.fetch("llama.rope.freq_base", 10_000.0)),
       "rope_traditional" => true
     }
   end
@@ -311,7 +307,7 @@ module GGUFLLM
     end
 
     puts "[INFO] Loading model from #{gguf_path}"
-    weights, metadata = MLX::Core.load(gguf_path.to_s, nil, true)
+    weights, metadata = MLX::Core.load(gguf_path, return_metadata: true)
     gguf_ft = scalar(metadata.fetch("general.file_type"))
     quantization = case gguf_ft
     when 0, 1
@@ -347,7 +343,7 @@ module GGUFLLM
     [model, tokenizer]
   end
 
-  def generate(prompt, model, temp: 0.0)
+  def generate(prompt, model, temp: 0.0, max_tokens: 1_000_000)
     sample = lambda do |logits|
       if temp.to_f.zero?
         MLX::Core.argmax(logits, -1)
@@ -359,7 +355,7 @@ module GGUFLLM
     Enumerator.new do |emitter|
       y = prompt
       cache = nil
-      loop do
+      max_tokens.times do
         logits, cache = model.call(MLX::Core.expand_dims(y, 0), cache: cache)
         last_idx = MLX::Core.array([logits.shape[1] - 1], MLX::Core.int32)
         step_logits = MLX::Core.squeeze(MLX::Core.take(logits, last_idx, 1), 1)

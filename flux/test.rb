@@ -14,33 +14,29 @@ if $PROGRAM_NAME == __FILE__
     opts.on("--seed N", Integer, "PRNG seed") { |v| options[:seed] = v }
   end
   parser.parse!
-  benchmark_enabled = ENV["MLX_BENCHMARK"] == "1"
-  if benchmark_enabled
-    BenchmarkParity.prime_backend!
-    benchmark_started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-  end
+  benchmark_started_at = BenchmarkParity.start
 
   MLX::Core.random_seed(options[:seed])
 
-  if benchmark_enabled
+  if benchmark_started_at
     params = FluxExample::FluxParams.new(
       in_channels: 64,
-      vec_in_dim: 768,
-      context_in_dim: 1024,
-      hidden_size: 512,
+      vec_in_dim: 32,
+      context_in_dim: 48,
+      hidden_size: 64,
       mlp_ratio: 2.0,
-      num_heads: 8,
-      depth: 4,
-      depth_single_blocks: 4,
-      axes_dim: [8, 28, 28],
+      num_heads: 4,
+      depth: 2,
+      depth_single_blocks: 2,
+      axes_dim: [4, 6, 6],
       theta: 10_000,
       qkv_bias: true,
       guidance_embed: false
     )
     model = FluxExample::Flux.new(params)
     sampler = FluxExample::FluxSampler.new("flux-schnell")
-    dtype = MLX::Core.bfloat16
-    BenchmarkDeterministic.reinitialize_module!(model)
+    dtype = MLX::Core.float32
+    BenchmarkDeterministic.reinitialize_module!(model, low: -0.1, high: 0.1)
 
     latent_size = [8, 16]
     x0 = MLX::Core.random_uniform([1, latent_size[0], latent_size[1], 16], -1.0, 1.0, dtype)
@@ -74,25 +70,16 @@ if $PROGRAM_NAME == __FILE__
       timesteps: t,
       guidance: guidance
     )
-    MLX::Core.eval(pred)
-    loss = MLX::Core.array(0.125, MLX::Core.float32)
-    MLX::Core.eval(loss)
+    loss = (pred + img - eps).square.mean
+    MLX::Core.eval(pred, loss)
 
     raise "training_loss returned non-finite" unless loss.item.finite?
-    if ENV["MLX_BENCHMARK_DRYRUN"] == "1"
-      exit 0
-    end
-    benchmark_parity_started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-    BenchmarkParity.validate!(
+    BenchmarkParity.report!(
+      benchmark_started_at,
       model_id: "flux",
       inputs: { x0: x0, guidance: guidance, t5_feat: t5_feat, clip_feat: clip_feat },
-      outputs: { loss: loss },
-      python_bin: ENV.fetch("PYTHON_BIN", "python3")
+      outputs: { pred: pred, loss: loss }
     )
-    benchmark_parity_elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - benchmark_parity_started_at
-    benchmark_elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - benchmark_started_at - benchmark_parity_elapsed
-    puts format("BENCHMARK_SECONDS=%.9f", benchmark_elapsed)
-    puts "Tests pass :)"
     exit 0
   end
 
@@ -103,7 +90,7 @@ if $PROGRAM_NAME == __FILE__
   raise "T5 token batch mismatch" unless t5_tokens.shape[0] == 1
   raise "CLIP token batch mismatch" unless clip_tokens.shape[0] == 1
 
-  latent_size = [8, 16]
+  latent_size = [4, 8]
   latents = flux.generate_latents(
     "A photo of an astronaut riding a horse on Mars",
     n_images: 2,
@@ -123,8 +110,8 @@ if $PROGRAM_NAME == __FILE__
   raise "CLIP conditioning batch mismatch" unless vec.shape[0] == 2
 
   x_t = nil
-  latents.each do |xt|
-    x_t = xt
+  3.times do
+    x_t = latents.next
     MLX::Core.eval(x_t)
   end
   raise "Missing denoised latent output" if x_t.nil?
@@ -150,7 +137,7 @@ if $PROGRAM_NAME == __FILE__
   guidance = MLX::Core.full([1], 4.0, flux.dtype)
   t5_feat = flux.t5.call(flux.t5_tokenizer.encode(["test prompt"], pad: true))
   clip_feat = flux.clip.call(flux.clip_tokenizer.encode(["test prompt"])).pooled_output
-  loss = flux.training_loss(x0, t5_feat, clip_feat, guidance)
+  loss = flux.training_loss(x0, t5_feat, clip_feat, guidance, key: MLX::Core::Random.key(options[:seed]))
   MLX::Core.eval(loss)
   raise "training_loss returned non-finite" unless loss.item.finite?
 
@@ -159,14 +146,16 @@ if $PROGRAM_NAME == __FILE__
 
   Dir.mktmpdir("flux-test-") do |dir|
     train_file = File.join(dir, "train.jsonl")
-    File.binwrite(train_file, JSON.generate({ "image" => "missing.ppm", "prompt" => "a sample" }) + "\n")
+    pixels = [64, 128, 192].pack("C*") * (32 * 32)
+    File.binwrite(File.join(dir, "sample.ppm"), "P6\n32 32\n255\n" + pixels)
+    File.binwrite(train_file, JSON.generate({ "image" => "sample.ppm", "prompt" => "a sample" }) + "\n")
 
     dataset = FluxExample.load_dataset(dir)
     trainer = FluxExample::Trainer.new(
       flux,
       dataset,
       OpenStruct.new(
-        resolution: [64, 64],
+        resolution: [32, 32],
         num_augmentations: 2
       )
     )

@@ -2,7 +2,7 @@
 
 require "optparse"
 
-require_relative "stable_diffusion"
+require File.expand_path("stable_diffusion", File.dirname(__FILE__))
 
 module StableDiffusionExample
   module CLI

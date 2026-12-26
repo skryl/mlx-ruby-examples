@@ -4,7 +4,7 @@ require "json"
 require "open3"
 require "pathname"
 
-require_relative "model"
+require File.expand_path("model", File.dirname(__FILE__))
 
 module SpeculativeDecodingExample
   class Tokenizer
@@ -62,7 +62,7 @@ module SpeculativeDecodingExample
         if ((n + 1) % 10).zero?
           str_output = tokenizer.decode(outputs)
           chunk = str_output[skip..]
-          print(chunk, end: "", flush: true) unless chunk.nil?
+          ($stdout << chunk).flush unless chunk.nil?
           skip = str_output.length
         end
         break if n + 1 >= max_tokens
@@ -70,7 +70,7 @@ module SpeculativeDecodingExample
 
       tail = tokenizer.decode(outputs)
       chunk = tail[skip..]
-      print(chunk, end: "", flush: true) unless chunk.nil?
+      ($stdout << chunk).flush unless chunk.nil?
       puts
       model.reset_cache
     end
@@ -152,7 +152,7 @@ module SpeculativeDecodingExample
 
         str_output = tokenizer.decode(outputs)
         chunk = str_output[skip..]
-        print(chunk, end: "", flush: true) unless chunk.nil?
+        ($stdout << chunk).flush unless chunk.nil?
         skip = str_output.length
 
         break if ntoks >= max_tokens || new_token_list[-1] == tokenizer.eos_id
@@ -163,7 +163,7 @@ module SpeculativeDecodingExample
 
       tail = tokenizer.decode(outputs)
       chunk = tail[skip..]
-      print(chunk, end: "", flush: true) unless chunk.nil?
+      ($stdout << chunk).flush unless chunk.nil?
       puts
 
       model.reset_cache

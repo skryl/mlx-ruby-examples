@@ -11,17 +11,13 @@ if $PROGRAM_NAME == __FILE__
     opts.on("--seed N", Integer, "PRNG seed") { |v| options[:seed] = v }
   end
   parser.parse!
-  benchmark_enabled = ENV["MLX_BENCHMARK"] == "1"
-  if benchmark_enabled
-    BenchmarkParity.prime_backend!
-    benchmark_started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-  end
+  benchmark_started_at = BenchmarkParity.start
 
   MLX::Core.random_seed(options[:seed])
 
   sd = StableDiffusionExample::StableDiffusion.new(float16: false)
 
-  if benchmark_enabled
+  if benchmark_started_at
     unet_cfg = sd.unet.config
     x = MLX::Core.random_uniform([1, 16, 16, unet_cfg.in_channels], -1.0, 1.0, MLX::Core.float32)
     timestep = MLX::Core.array([1.0], MLX::Core.float32)
@@ -30,20 +26,12 @@ if $PROGRAM_NAME == __FILE__
 
     y = sd.unet.call(x, timestep, encoder_x: encoder_x)
     MLX::Core.eval(y)
-    if ENV["MLX_BENCHMARK_DRYRUN"] == "1"
-      exit 0
-    end
-    benchmark_parity_started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-    BenchmarkParity.validate!(
+    BenchmarkParity.report!(
+      benchmark_started_at,
       model_id: "stable_diffusion",
       inputs: { x: x, timestep: timestep, encoder_x: encoder_x },
-      outputs: { y: y },
-      python_bin: ENV.fetch("PYTHON_BIN", "python3")
+      outputs: { y: y }
     )
-    benchmark_parity_elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - benchmark_parity_started_at
-    benchmark_elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - benchmark_started_at - benchmark_parity_elapsed
-    puts format("BENCHMARK_SECONDS=%.9f", benchmark_elapsed)
-    puts "Tests pass :)"
     exit 0
   end
 

@@ -1,3 +1,3 @@
 # frozen_string_literal: true
 
-require_relative "automatic_mask_generator"
+require File.expand_path("automatic_mask_generator", File.dirname(__FILE__))

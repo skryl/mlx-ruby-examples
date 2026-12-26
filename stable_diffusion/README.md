@@ -1,37 +1,27 @@
-# Stable Diffusion (MLX Ruby + DSL)
+# Stable Diffusion
 
-Ruby port of `mlx-examples/stable_diffusion` with a lightweight synthetic-first pipeline.
-
-## Files
-
-- `stable_diffusion/config.rb`: model config objects.
-- `stable_diffusion/tokenizer.rb`: tokenizer utility.
-- `stable_diffusion/clip.rb`: CLIP-like text encoder.
-- `stable_diffusion/unet.rb`: diffusion denoiser model.
-- `stable_diffusion/vae.rb`: latent autoencoder.
-- `stable_diffusion/sampler.rb`: Euler and Euler-ancestral samplers.
-- `stable_diffusion/model_io.rb`: model loading builders.
-- `stable_diffusion/__init__.rb`: `StableDiffusion` and `StableDiffusionXL` pipelines.
-- `txt2image.rb`: prompt-to-image CLI (writes PPM output).
-- `image2image.rb`: image-to-image CLI (reads/writes PPM).
-- `test.rb`: synthetic pipeline tests.
-
-## Run
-
-Text-to-image:
+These compact examples show how the tokenizer, text encoder, denoiser, sampler
+and autoencoder fit together. Both `--model sd` and `--model sdxl` use random
+weights. The resulting pixels illustrate the pipeline and do not measure
+pretrained image quality.
 
 ```bash
-ruby stable_diffusion/txt2image.rb --model sdxl --n-images 2 --steps 2 "A red cube on a table"
+bundle exec ruby stable_diffusion/test.rb
+bundle exec ruby no_dsl/stable_diffusion/test.rb
 ```
 
-Image-to-image:
+## Try the two pipelines
+
+Both scripts write binary PPM files. For image-to-image, supply a P6 PPM image
+at least 64 pixels on each side. The loader crops each dimension to a multiple
+of 64.
 
 ```bash
-ruby stable_diffusion/image2image.rb input.ppm "A lit fireplace"
+bundle exec ruby stable_diffusion/txt2image.rb \
+  --model sdxl --n-images 2 --steps 2 --output samples.ppm "A red cube on a table"
+bundle exec ruby stable_diffusion/image2image.rb \
+  --output variation.ppm input.ppm "A lit fireplace"
 ```
 
-## Test
-
-```bash
-ruby stable_diffusion/test.rb
-```
+For an example that loads pretrained diffusion checkpoints, see
+[FLUX.1](../flux/README.md).

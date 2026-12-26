@@ -1,4 +1,6 @@
 import argparse
+from pathlib import Path
+
 import numpy as np
 from transformers import T5ForConditionalGeneration
 
@@ -47,17 +49,26 @@ def replace_key(key: str) -> str:
 def convert(model_name, dtype, output):
     dtype = getattr(np, dtype)
     model = T5ForConditionalGeneration.from_pretrained(model_name, torch_dtype="auto")
+    # The Ruby model shares its token embedding between the two stacks,
+    # and with the output projection when tie_word_embeddings is enabled.
+    duplicates = {"encoder.embed_tokens.weight", "decoder.embed_tokens.weight"}
+    if model.config.tie_word_embeddings:
+        duplicates.add("lm_head.weight")
     weights = {
-        replace_key(k): v.numpy().astype(dtype) for k, v in model.state_dict().items()
+        replace_key(k): v.detach().float().cpu().numpy().astype(dtype)
+        for k, v in model.state_dict().items()
+        if k not in duplicates
     }
     out_path = output or f"{model_name.replace('/', '-')}.npz"
+    Path(out_path).parent.mkdir(parents=True, exist_ok=True)
     print(f"Saving weights to {out_path}")
     np.savez(out_path, **weights)
 
 
-parser = argparse.ArgumentParser(description="Convert T5 weights to MLX-Ruby format")
-parser.add_argument("--model", type=str, default="t5-small")
-parser.add_argument("--dtype", type=str, choices=["float16", "float32"], default="float32")
-parser.add_argument("--output", type=str, default="")
-args = parser.parse_args()
-convert(args.model, args.dtype, args.output or None)
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Convert T5 weights to MLX-Ruby format")
+    parser.add_argument("--model", type=str, default="t5-small")
+    parser.add_argument("--dtype", type=str, choices=["float16", "float32"], default="float32")
+    parser.add_argument("--output", type=str, default="")
+    args = parser.parse_args()
+    convert(args.model, args.dtype, args.output or None)

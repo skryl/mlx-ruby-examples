@@ -3,6 +3,7 @@
 require "optparse"
 require "time"
 
+require_relative "../../support/device"
 require_relative "mnist"
 
 module MnistExample
@@ -32,12 +33,14 @@ module MnistExample
       MLX::Core.mean(MLX::NN::Losses.cross_entropy(logits, y))
     end
 
-    def accuracy(model, x, y)
+    def accuracy_tensor(model, x, y)
       logits = model.call(x)
       preds = MLX::Core.argmax(logits, -1)
-      acc = MLX::Core.mean(MLX::Core.equal(preds, y))
-      MLX::Core.eval(acc)
-      acc.item.to_f
+      MLX::Core.mean(MLX::Core.equal(preds, y))
+    end
+
+    def accuracy(model, x, y)
+      accuracy_tensor(model, x, y).item.to_f
     end
 
     def batch_iterate(batch_size, x, y, rng:)
@@ -55,13 +58,28 @@ module MnistExample
       end
     end
 
-    def train_epoch(model, x, y, batch_size:, loss_and_grad_fn:, optimizer:, rng:)
+    def training_step(model, optimizer, compile: false)
+      loss_and_grad_fn = MLX::NN.value_and_grad(model, ->(x, y) { loss_fn(model, x, y) })
+      step = lambda do |x, y|
+        loss, grads = loss_and_grad_fn.call(x, y)
+        optimizer.update(model, grads)
+        loss
+      end
+      return step unless compile
+
+      # Initialize optimizer slots before tracing to keep the captured state
+      # structure stable across calls, including a short final batch.
+      optimizer.init(model.trainable_parameters)
+      state = [model.state, optimizer.state]
+      MLX::Core.compile(step, inputs: state, outputs: state)
+    end
+
+    def train_epoch(model, x, y, batch_size:, step:, optimizer:, rng:)
       total_loss = 0.0
       steps = 0
 
       batch_iterate(batch_size, x, y, rng: rng).each do |batch_x, batch_y|
-        loss, grads = loss_and_grad_fn.call(batch_x, batch_y)
-        optimizer.update(model, grads)
+        loss = step.call(batch_x, batch_y)
         MLX::Core.eval(loss, model.parameters, optimizer.state)
         total_loss += loss.item.to_f
         steps += 1
@@ -75,7 +93,7 @@ module MnistExample
         raise ArgumentError, "--dataset must be one of #{DATASETS.join(', ')}"
       end
 
-      MLX::Core.set_default_device(MLX::Core.cpu) if options[:cpu]
+      ExampleDevice.apply!(options)
       MLX::Core.random_seed(options[:seed])
       rng = Random.new(options[:seed])
 
@@ -95,8 +113,10 @@ module MnistExample
         hidden_dim: options[:hidden_dim],
         output_dim: 10
       )
+      evaluate = ->(x, y) { accuracy_tensor(model, x, y) }
+      evaluate = MLX::Core.compile(evaluate, inputs: model.state) if options[:compile]
       optimizer = MLX::Optimizers::SGD.new(learning_rate: options[:learning_rate])
-      loss_and_grad_fn = MLX::NN.value_and_grad(model, ->(x, y) { loss_fn(model, x, y) })
+      step = training_step(model, optimizer, compile: options[:compile])
 
       options[:epochs].times do |epoch|
         tic = Process.clock_gettime(Process::CLOCK_MONOTONIC)
@@ -105,11 +125,11 @@ module MnistExample
           train_images,
           train_labels,
           batch_size: options[:batch_size],
-          loss_and_grad_fn: loss_and_grad_fn,
+          step: step,
           optimizer: optimizer,
           rng: rng
         )
-        test_acc = accuracy(model, test_images, test_labels)
+        test_acc = evaluate.call(test_images, test_labels).item.to_f
         toc = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
         puts format(
@@ -128,7 +148,6 @@ end
 
 if $PROGRAM_NAME == __FILE__
   options = {
-    cpu: true,
     dataset: "mnist",
     num_layers: 2,
     hidden_dim: 32,
@@ -145,8 +164,8 @@ if $PROGRAM_NAME == __FILE__
 
   parser = OptionParser.new do |opts|
     opts.banner = "Usage: ruby mnist/main.rb [options]"
-    opts.on("--gpu", "Use Metal back-end") { options[:cpu] = false }
-    opts.on("--cpu", "Force CPU") { options[:cpu] = true }
+    ExampleDevice.add_options(opts, options)
+    opts.on("--compile", "Compile the training and evaluation graphs") { options[:compile] = true }
     opts.on("--dataset NAME", String, "Dataset: #{MnistExample::Train::DATASETS.join(', ')}") { |v| options[:dataset] = v }
     opts.on("--num-layers N", Integer, "Number of hidden layers") { |v| options[:num_layers] = v }
     opts.on("--hidden-dim N", Integer, "Hidden dimension") { |v| options[:hidden_dim] = v }

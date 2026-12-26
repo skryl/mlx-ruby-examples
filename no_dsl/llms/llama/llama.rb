@@ -6,10 +6,6 @@ require "optparse"
 require "pathname"
 require "time"
 
-ROOT = File.expand_path("../..", __dir__)
-DSL_LIB = File.join(ROOT, "codex-dsl", "lib")
-$LOAD_PATH.unshift(DSL_LIB) unless $LOAD_PATH.include?(DSL_LIB)
-
 require "mlx"
 
 module LlamaExample
@@ -335,14 +331,14 @@ module LlamaExample
       MLX::Core.eval(*generated)
       text = tokenizer.decode(generated.map { |t| t.item.to_i })
       chunk = text[skip..]
-      print(chunk, end: "", flush: true) unless chunk.nil?
+      ($stdout << chunk).flush unless chunk.nil?
       skip = text.length
     end
 
     MLX::Core.eval(*generated) unless generated.empty?
     text = tokenizer.decode(generated.map { |t| t.item.to_i })
     chunk = text[skip..]
-    print(chunk, flush: true) unless chunk.nil?
+    ($stdout << chunk).flush unless chunk.nil?
     puts
     puts "------"
     puts prompt_processing unless prompt_processing.nil?

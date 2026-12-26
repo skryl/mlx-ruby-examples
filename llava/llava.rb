@@ -177,7 +177,44 @@ module LlavaExample
     end
   end
 
+  class LlavaDecodeAdapter
+    def initialize(model:, pixel_values:)
+      @model = model
+      @pixel_values = pixel_values
+    end
+
+    def call(input_ids, cache: nil, **kwargs)
+      if cache.nil?
+        @model.call(input_ids, @pixel_values, cache: nil)
+      else
+        @model.language_model.call(input_ids, cache: cache, **kwargs)
+      end
+    end
+  end
+
   module_function
+
+  def generate_text(input_ids:, pixel_values:, model:, processor:, max_tokens:, temperature:)
+    sampler = if temperature.to_f.zero?
+      { strategy: :argmax }
+    else
+      { strategy: :temperature, temperature: temperature.to_f }
+    end
+    adapter = LlavaDecodeAdapter.new(model: model, pixel_values: pixel_values)
+    generator = MLX::DSL::Generate.new(
+      model: adapter,
+      eos_id: processor.eos_token_id,
+      sampler: sampler,
+      mode: :decoder_only
+    )
+
+    tokens = []
+    generator.each_token(input_ids: input_ids, max_tokens: max_tokens) do |token_id, _chunk|
+      tokens << token_id.to_i
+    end
+
+    processor.decode(tokens)
+  end
 
   def snapshot_download(repo_id, python_bin: ENV.fetch("PYTHON_BIN", "python3"))
     script_path = SCRIPT_DIR.join("snapshot_download.py").to_s

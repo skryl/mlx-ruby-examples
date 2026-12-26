@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Extract a torch checkpoint into an NPZ file for MLX Ruby."""
 
+import json
 import sys
 from pathlib import Path
 
@@ -21,9 +22,11 @@ def main() -> int:
         return 1
 
     state = torch.load(src, map_location="cpu", weights_only=True)
-    arrays = {k: v.detach().cpu().numpy() for k, v in state.items()}
-
     out.parent.mkdir(parents=True, exist_ok=True)
+    if src.suffix == ".pt":
+        (out.parent / "config.json").write_text(json.dumps(state["dims"]))
+        state = state["model_state_dict"]
+    arrays = {k: v.detach().float().cpu().numpy() for k, v in state.items()}
     np.savez(out, **arrays)
     print(out)
     return 0

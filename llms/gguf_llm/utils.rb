@@ -3,7 +3,7 @@
 require "json"
 require "open3"
 require "pathname"
-require "tmpdir"
+require "tempfile"
 
 module GGUFLLM
   module Utils
@@ -16,8 +16,8 @@ module GGUFLLM
     class SentencePieceTokenizerBridge
       attr_reader :bos_id, :eos_id
 
-      def initialize(model_path:, python_bin: ENV.fetch("PYTHON_BIN", "python3"))
-        @model_path = model_path.to_s
+      def initialize(model_file:, python_bin: ENV.fetch("PYTHON_BIN", "python3"))
+        @model_file = model_file
         @python_bin = python_bin
         ids = run_json("ids")
         @bos_id = ids.fetch("bos_id")
@@ -35,7 +35,9 @@ module GGUFLLM
       private
 
       def run_json(op, arg = "")
-        stdout, stderr, status = Open3.capture3(@python_bin, TOKENIZER_SCRIPT_PATH, @model_path, op, arg.to_s)
+        stdout, stderr, status = Open3.capture3(
+          @python_bin, TOKENIZER_SCRIPT_PATH, @model_file.path, op, stdin_data: arg.to_s
+        )
         return JSON.parse(stdout) if status.success?
 
         raise RuntimeError, "GGUF tokenizer bridge failed: #{stderr}"
@@ -56,17 +58,18 @@ module GGUFLLM
       payload["scores"] = to_ruby_value(scores) unless scores.nil?
       payload["token_types"] = to_ruby_value(token_types) unless token_types.nil?
 
-      stdout, stderr, status = Open3.capture3(
-        python_bin,
-        BUILD_SPM_SCRIPT_PATH,
-        JSON.generate(payload)
+      # Vocabularies can exceed the operating system's per-argument limit.
+      # Keep the Tempfile alive with the bridge and let Ruby remove it on GC.
+      model_file = Tempfile.new(["gguf-tokenizer", ".model"])
+      model_file.close
+      _, stderr, status = Open3.capture3(
+        python_bin, BUILD_SPM_SCRIPT_PATH, model_file.path, stdin_data: JSON.generate(payload)
       )
       unless status.success?
         raise RuntimeError, "failed to build sentencepiece tokenizer from GGUF metadata: #{stderr}"
       end
 
-      model_path = stdout.strip
-      SentencePieceTokenizerBridge.new(model_path: model_path, python_bin: python_bin)
+      SentencePieceTokenizerBridge.new(model_file: model_file, python_bin: python_bin)
     end
 
     def scalar(value)

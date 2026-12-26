@@ -3,9 +3,9 @@
 require "rbconfig"
 require "rake/testtask"
 require "shellwords"
+require_relative "benchmark/runner"
 
 ROOT = File.expand_path(__dir__)
-TEST_SCRIPTS = Dir.glob(File.join(ROOT, "**", "test.rb")).sort.freeze
 REQUIREMENTS_PATH = File.join(ROOT, "requirements.txt").freeze
 
 def python_cmd
@@ -42,25 +42,24 @@ namespace :test do
     ensure_python_requirements
   end
 
-  desc "Run legacy model test scripts"
-  task :old do
-    ruby = RbConfig.ruby
-    failures = []
+  %w[dsl no_dsl].each do |mode|
+    desc "Run #{mode} model scripts, optionally filtered with MODELS"
+    task mode do
+      specs = BenchmarkRunner.select_models(BenchmarkRunner::MODEL_SPECS, ENV["MODELS"])
+      failures = specs.filter_map do |spec|
+        path = spec.fetch(:ruby_script)
+        path = File.join("no_dsl", path) if mode == "no_dsl"
+        script = File.join(ROOT, path)
+        puts "==> #{path}"
+        path unless system(RbConfig.ruby, script, chdir: File.dirname(script))
+      end
 
-    TEST_SCRIPTS.each do |script|
-      relative = script.delete_prefix("#{ROOT}/")
-      puts "==> #{relative}"
-      success = system(ruby, script)
-      failures << relative unless success
+      abort "Failed test scripts: #{failures.join(', ')}" unless failures.empty?
     end
-
-    next if failures.empty?
-
-    warn
-    warn "Failed test scripts:"
-    failures.each { |script| warn "  - #{script}" }
-    abort "test:old failed"
   end
+
+  desc "Run both sets of model test scripts"
+  task old: %w[test:dsl test:no_dsl]
 end
 
 Rake::TestTask.new(:test) do |t|

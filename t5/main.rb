@@ -3,7 +3,7 @@
 require "optparse"
 require "time"
 
-require_relative "model"
+require File.expand_path("model", File.dirname(__FILE__))
 
 if $PROGRAM_NAME == __FILE__
   options = {

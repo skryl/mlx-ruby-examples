@@ -32,11 +32,7 @@ if $PROGRAM_NAME == __FILE__
   end
   parser.parse!
 
-  benchmark_enabled = ENV["MLX_BENCHMARK"] == "1"
-  if benchmark_enabled
-    BenchmarkParity.prime_backend!
-    benchmark_started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-  end
+  benchmark_started_at = BenchmarkParity.start
 
   MLX::Core.random_seed(options[:seed])
 
@@ -62,6 +58,16 @@ if $PROGRAM_NAME == __FILE__
     raise "Forward shape mismatch: expected [1, 4, #{args.vocab_size}], got #{logits.shape.inspect}"
   end
 
+  if benchmark_started_at
+    BenchmarkParity.report!(
+      benchmark_started_at,
+      model_id: "llms/llama",
+      inputs: { prompt: prompt },
+      outputs: { logits: logits }
+    )
+    exit 0
+  end
+
   generator = model.generate(prompt, temp: 0.0)
   token1 = generator.next
   MLX::Core.eval(token1)
@@ -82,22 +88,6 @@ if $PROGRAM_NAME == __FILE__
   MLX::Core.eval(token2)
   unless LlamaExample::TestHelpers.token_id(token2) == LlamaExample::TestHelpers.token_id(expected2)
     raise "Second generated token mismatch: cache path diverged from full forward"
-  end
-
-  if benchmark_enabled
-    if ENV["MLX_BENCHMARK_DRYRUN"] == "1"
-      exit 0
-    end
-    benchmark_parity_started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-    BenchmarkParity.validate!(
-      model_id: "llms/llama",
-      inputs: { prompt: prompt },
-      outputs: { logits: logits },
-      python_bin: ENV.fetch("PYTHON_BIN", "python3")
-    )
-    benchmark_parity_elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - benchmark_parity_started_at
-    benchmark_elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - benchmark_started_at - benchmark_parity_elapsed
-    puts format("BENCHMARK_SECONDS=%.9f", benchmark_elapsed)
   end
 
   puts "Tests pass :)"

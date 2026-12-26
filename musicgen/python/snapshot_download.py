@@ -14,7 +14,7 @@ def main() -> int:
     repo_id = sys.argv[1]
     path = snapshot_download(
       repo_id=repo_id,
-      allow_patterns=["*.json", "state_dict.bin", "state_dict.npz"],
+      allow_patterns=["*.json", "state_dict.bin", "state_dict.npz", "state_dict.safetensors"],
     )
     print(path)
     return 0

@@ -2,6 +2,7 @@
 
 require "json"
 require "optparse"
+require "rbconfig"
 require "tmpdir"
 
 require_relative "fuse"
@@ -14,11 +15,7 @@ if $PROGRAM_NAME == __FILE__
     opts.on("--seed N", Integer, "PRNG seed") { |v| options[:seed] = v }
   end
   parser.parse!
-  benchmark_enabled = ENV["MLX_BENCHMARK"] == "1"
-  if benchmark_enabled
-    BenchmarkParity.prime_backend!
-    benchmark_started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-  end
+  benchmark_started_at = BenchmarkParity.start
 
   MLX::Core.random_seed(options[:seed])
 
@@ -30,21 +27,13 @@ if $PROGRAM_NAME == __FILE__
   MLX::Core.eval(y)
   raise "LoRALinear forward shape mismatch: #{y.shape.inspect}" unless y.shape == [4, 6]
 
-  if benchmark_enabled
-    if ENV["MLX_BENCHMARK_DRYRUN"] == "1"
-      exit 0
-    end
-    benchmark_parity_started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-    BenchmarkParity.validate!(
+  if benchmark_started_at
+    BenchmarkParity.report!(
+      benchmark_started_at,
       model_id: "lora",
       inputs: { x: x },
-      outputs: { y: y },
-      python_bin: ENV.fetch("PYTHON_BIN", "python3")
+      outputs: { y: y }
     )
-    benchmark_parity_elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - benchmark_parity_started_at
-    benchmark_elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - benchmark_started_at - benchmark_parity_elapsed
-    puts format("BENCHMARK_SECONDS=%.9f", benchmark_elapsed)
-    puts "Tests pass :)"
     exit 0
   end
 
@@ -109,7 +98,7 @@ if $PROGRAM_NAME == __FILE__
     # Fuse adapters back into base model in synthetic mode.
     save_path = File.join(dir, "fused")
     fuse_ok = system(
-      "ruby",
+      RbConfig.ruby,
       File.join(__dir__, "fuse.rb"),
       "--adapter-file", adapter_file,
       "--save-path", save_path,

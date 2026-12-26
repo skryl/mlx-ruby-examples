@@ -1,66 +1,37 @@
-# Mixtral (MLX Ruby + DSL)
+# Mixtral
 
-Ruby/DSL port of `mlx-examples/llms/mixtral`.
-
-## Files
-
-- `mixtral.rb`: Mixtral MoE model + generation CLI.
-- `convert.rb`: converts Mixtral consolidated torch shards to MLX `.npz` shards.
-- `params.json`: default architecture params used by converter.
-- `test.rb`: local model behavior tests.
-
-## Setup
-
-Install Python dependencies used by conversion and tokenization bridges:
+Run the two small mixture-of-experts models before preparing full weights.
 
 ```bash
-pip install mlx torch numpy sentencepiece
+bundle exec ruby llms/mixtral/test.rb
+bundle exec ruby no_dsl/llms/mixtral/test.rb
 ```
 
-## Get Model
+## Convert consolidated shards
 
-Example from Hugging Face:
+The converter expects numbered `consolidated.*.pt` files and `tokenizer.model`
+in the same directory. A snapshot containing only Transformers safetensors
+will not supply these shards. Use [params.json](params.json) for the default
+architecture or pass `--params-path` for a compatible configuration.
+
+Activate a Python virtual environment and set `MIXTRAL_MODEL` to your
+local checkpoint directory. Run the converter from the examples repository.
 
 ```bash
-export MIXTRAL_MODEL=Mixtral-8x7B-v0.1
-GIT_LFS_SKIP_SMUDGE=1 git clone https://huggingface.co/mistralai/${MIXTRAL_MODEL}
-cd ${MIXTRAL_MODEL}
-git lfs pull --include "consolidated.*.pt"
-git lfs pull --include "tokenizer.model"
+python -m pip install -r llms/requirements.txt
+export MIXTRAL_MODEL=/path/to/Mixtral-8x7B-v0.1
+bundle exec ruby llms/mixtral/convert.rb \
+  --torch-path "$MIXTRAL_MODEL" --mlx-path llms/mixtral/mlx_model
 ```
 
-## Convert Weights
+For 4-bit conversion, add `--quantize --q-group-size 64 --q-bits 4`. Keep
+the resulting `weights.*.npz` shards, `config.json` and `tokenizer.model`
+together.
+
+## Generate text
 
 ```bash
-ruby llms/mixtral/convert.rb \
-  --torch-path /path/to/${MIXTRAL_MODEL} \
-  --mlx-path llms/mixtral/mlx_model
+bundle exec ruby llms/mixtral/mixtral.rb \
+  --model-path llms/mixtral/mlx_model --prompt "Write a quicksort in Ruby." \
+  --max-tokens 100 --temp 0.0
 ```
-
-Optional quantization:
-
-```bash
-ruby llms/mixtral/convert.rb \
-  --torch-path /path/to/${MIXTRAL_MODEL} \
-  --mlx-path llms/mixtral/mlx_model_q4 \
-  --quantize \
-  --q-group-size 64 \
-  --q-bits 4
-```
-
-## Run
-
-```bash
-ruby llms/mixtral/mixtral.rb \
-  --model-path llms/mixtral/mlx_model \
-  --prompt "[INST] Write a quicksort in Ruby [/INST]" \
-  --max-tokens 100 \
-  --temp 0.0
-```
-
-## Test
-
-```bash
-ruby llms/mixtral/test.rb
-```
-

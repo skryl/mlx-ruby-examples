@@ -2,8 +2,8 @@
 
 require "optparse"
 
-require_relative "flux"
-require_relative "txt2image"
+require File.expand_path("flux", File.dirname(__FILE__))
+require File.expand_path("txt2image", File.dirname(__FILE__))
 
 module FluxExample
   module CLI
@@ -28,23 +28,15 @@ if $PROGRAM_NAME == __FILE__
 
   parser = OptionParser.new do |opts|
     opts.banner = "Usage: ruby flux/generate_interactive.rb [options]"
+    FluxExample::CLI.add_model_options(opts, options)
     opts.on("--quantize", "Quantize models") { options[:quantize] = true }
     opts.on("--model NAME", String, "schnell or dev") { |v| options[:model] = v }
     opts.on("--output PATH", String, "Output image path") { |v| options[:output] = v }
   end
   parser.parse!
 
-  flux = FluxExample::FluxPipeline.new("flux-#{options[:model]}", t5_padding: true)
-
-  if options[:quantize]
-    begin
-      MLX::NN.quantize(flux.flow)
-      MLX::NN.quantize(flux.t5)
-      MLX::NN.quantize(flux.clip)
-    rescue StandardError
-      # best effort
-    end
-  end
+  flux = FluxExample::CLI.load_pipeline(options)
+  FluxExample::CLI.quantize_models(flux) if options[:quantize]
 
   puts "Loading models"
   flux.ensure_models_are_loaded

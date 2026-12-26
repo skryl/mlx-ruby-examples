@@ -1,21 +1,30 @@
 # frozen_string_literal: true
 
 require "json"
+require "open3"
 require "pathname"
-
-
+require "tempfile"
 require "mlx"
 
 module FluxExample
   class Dataset
     include Enumerable
 
+    BRIDGE = File.expand_path("../python/dataset_bridge.py", __dir__)
+
     def each
       return enum_for(:each) unless block_given?
 
-      length.times do |i|
-        yield self[i]
-      end
+      length.times { |i| yield self[i] }
+    end
+
+    private
+
+    def from_npy(path)
+      image = MLX::Core.load(path).astype(MLX::Core.float32) / 255.0
+      # Materialize the pixels before the temporary file is reused.
+      MLX::Core.eval(image)
+      image
     end
   end
 
@@ -33,7 +42,7 @@ module FluxExample
     end
 
     def [](index)
-      item = @data[index]
+      item = @data.fetch(index)
       image_path = dataset_base.join(item.fetch("image"))
       [load_image(image_path), item.fetch(@prompt_key)]
     end
@@ -41,80 +50,97 @@ module FluxExample
     private
 
     def load_image(path)
-      if File.exist?(path)
-        # Reads simple PPM (P6) files written by flux txt2image/image2image scripts.
-        data = File.binread(path)
-        if data.start_with?("P6")
-          header, payload = data.split("\n", 4)[0, 3], data.split("\n", 4)[3]
-          dims = header[1].split.map(&:to_i)
-          w, h = dims
-          arr = Array.new(h) { Array.new(w) { [0.0, 0.0, 0.0] } }
-          p = 0
-          h.times do |y|
-            w.times do |x|
-              r = payload.getbyte(p)
-              g = payload.getbyte(p + 1)
-              b = payload.getbyte(p + 2)
-              p += 3
-              arr[y][x] = [r / 255.0, g / 255.0, b / 255.0]
-            end
-          end
-          return MLX::Core.array(arr, MLX::Core.float32)
+      raise Errno::ENOENT, path.to_s unless path.file?
+
+      # The offline demo and CLI use binary PPM files, readable without Pillow.
+      if path.extname.downcase == ".ppm"
+        magic, dimensions, maximum, pixels = File.binread(path).split("\n", 4)
+        width, height = dimensions.to_s.split.map(&:to_i)
+        unless magic == "P6" && maximum == "255" && width&.positive? && height&.positive? &&
+               pixels&.bytesize == width * height * 3
+          raise ArgumentError, "Expected a binary RGB PPM image: #{path}"
         end
+
+        return MLX::Core.array(pixels.bytes, MLX::Core.float32).reshape(height, width, 3) / 255.0
       end
 
-      MLX::Core.random_uniform([512, 512, 3], 0.0, 1.0, MLX::Core.float32)
-    rescue StandardError
-      MLX::Core.random_uniform([512, 512, 3], 0.0, 1.0, MLX::Core.float32)
+      Tempfile.create(["flux-", ".npy"]) do |file|
+        _, err, status = Open3.capture3(
+          ENV.fetch("PYTHON_BIN", "python3"), BRIDGE, "image", path.to_s, file.path
+        )
+        raise "Unable to decode #{path}: #{err}" unless status.success?
+
+        from_npy(file.path)
+      end
     end
   end
 
   class LegacyDataset < LocalDataset
     def initialize(dataset)
-      base = Pathname.new(dataset)
-      payload = JSON.parse(File.binread(base.join("index.json")))
-      @dataset_base = base
+      @dataset_base = Pathname.new(dataset)
       @prompt_key = "text"
-      @data = payload.fetch("data")
+      @data = JSON.parse(File.binread(@dataset_base.join("index.json"))).fetch("data")
     end
   end
 
   class HuggingFaceDataset < Dataset
     def initialize(dataset)
       @dataset = dataset
-      @size = 16
     end
 
     def length
-      @size
+      @length || with_reader { @length }
     end
 
     def [](index)
-      prompt = "sample prompt #{index} from #{@dataset}"
-      image = MLX::Core.random_uniform([512, 512, 3], 0.0, 1.0, MLX::Core.float32)
-      [image, prompt]
+      with_reader { |read| read.call(index) }
+    end
+
+    def each
+      return enum_for(:each) unless block_given?
+
+      with_reader do |read|
+        @length.times { |i| yield read.call(i) }
+      end
+    end
+
+    private
+
+    # Keep the Python dataset open while iterating. Exchange a single image
+    # at a time, with a JSON prompt and a temporary array for the RGB pixels.
+    def with_reader
+      Tempfile.create(["flux-", ".npy"]) do |file|
+        cmd = [ENV.fetch("PYTHON_BIN", "python3"), BRIDGE, "dataset", @dataset, file.path]
+        Open3.popen2(*cmd) do |input, output, process|
+          @length = Integer(output.gets || raise("Failed to load dataset #{@dataset}"))
+          read = lambda do |index|
+            input.puts(Integer(index))
+            input.flush
+            prompt = output.gets || raise("Failed to load example #{index} from #{@dataset}")
+            [from_npy(file.path), JSON.parse(prompt)]
+          end
+          result = yield read
+          input.close
+          raise "Dataset reader failed for #{@dataset}" unless process.value.success?
+
+          result
+        end
+      end
     end
   end
 
   module_function
 
   def load_dataset(dataset)
-    dataset_base = Pathname.new(dataset)
-    data_file = dataset_base.join("train.jsonl")
-    legacy_file = dataset_base.join("index.json")
-
-    if File.exist?(data_file)
-      puts "Load the local dataset #{data_file}."
-      LocalDataset.new(dataset, data_file)
-    elsif File.exist?(legacy_file)
-      puts "Load the local dataset #{legacy_file}."
-      puts ""
-      puts "     WARNING: 'index.json' is deprecated in favor of 'train.jsonl'."
-      puts "              See the README for details."
-      puts ""
+    base = Pathname.new(dataset)
+    if base.join("train.jsonl").file?
+      LocalDataset.new(dataset, base.join("train.jsonl"))
+    elsif base.join("index.json").file?
+      warn "index.json is deprecated. Use train.jsonl for new datasets."
       LegacyDataset.new(dataset)
+    elsif base.directory?
+      raise ArgumentError, "Missing train.jsonl in #{base}"
     else
-      puts "Load the Hugging Face dataset #{dataset}."
       HuggingFaceDataset.new(dataset)
     end
   end

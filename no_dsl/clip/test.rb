@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "optparse"
+require "rbconfig"
 require "tmpdir"
 
 require_relative "clip"
@@ -15,11 +16,7 @@ if $PROGRAM_NAME == __FILE__
   end
   parser.parse!
 
-  benchmark_enabled = ENV["MLX_BENCHMARK"] == "1"
-  if benchmark_enabled
-    BenchmarkParity.prime_backend!
-    benchmark_started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-  end
+  benchmark_started_at = BenchmarkParity.start
 
   MLX::Core.random_seed(options[:seed])
 
@@ -51,6 +48,16 @@ if $PROGRAM_NAME == __FILE__
   raise "Logits shape mismatch" unless output["logits_per_image"].shape == [2, 2]
   raise "Loss not finite" unless output["loss"].item.finite?
 
+  if benchmark_started_at
+    BenchmarkParity.report!(
+      benchmark_started_at,
+      model_id: "clip",
+      inputs: { input_ids: input_ids, pixel_values: proc },
+      outputs: { loss: output["loss"] }
+    )
+    exit 0
+  end
+
   before = MLX::Core.array(model.vision_projection.weight.to_a, model.vision_projection.weight.dtype)
   optimizer = MLX::Optimizers::Adam.new(learning_rate: 1e-3)
   step = MLX::NN.value_and_grad(
@@ -80,7 +87,7 @@ if $PROGRAM_NAME == __FILE__
 
   Dir.mktmpdir("clip-test-") do |dir|
     system(
-      "ruby",
+      RbConfig.ruby,
       File.join(__dir__, "linear_probe.rb"),
       "--samples", "64",
       "--classes", "4",
@@ -90,22 +97,6 @@ if $PROGRAM_NAME == __FILE__
       "--lr", "0.01",
       "--seed", options[:seed].to_s
     ) or raise "linear_probe smoke run failed"
-  end
-
-  if benchmark_enabled
-    if ENV["MLX_BENCHMARK_DRYRUN"] == "1"
-      exit 0
-    end
-    benchmark_parity_started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-    BenchmarkParity.validate!(
-      model_id: "clip",
-      inputs: { input_ids: input_ids, pixel_values: proc },
-      outputs: { loss: output["loss"] },
-      python_bin: ENV.fetch("PYTHON_BIN", "python3")
-    )
-    benchmark_parity_elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - benchmark_parity_started_at
-    benchmark_elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - benchmark_started_at - benchmark_parity_elapsed
-    puts format("BENCHMARK_SECONDS=%.9f", benchmark_elapsed)
   end
 
   puts "Tests pass :)"

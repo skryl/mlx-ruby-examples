@@ -9,6 +9,7 @@
 -r flux/requirements.txt
 -r gcn/requirements.txt
 -r llava/requirements.txt
+-r llms/requirements.txt
 -r lora/requirements.txt
 -r mnist/requirements.txt
 -r musicgen/requirements.txt
@@ -18,4 +19,5 @@
 -r stable_diffusion/requirements.txt
 -r t5/requirements.txt
 -r transformer_lm/requirements.txt
+-r video/wan2.1/requirements.txt
 -r whisper/requirements.txt

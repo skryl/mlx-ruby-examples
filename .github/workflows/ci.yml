@@ -1,62 +1,84 @@
 name: CI
 
 on:
+  workflow_dispatch:
   push:
-    branches:
-      - main
-      - master
+    branches: [main, master]
   pull_request:
+
+permissions:
+  contents: read
 
 jobs:
   test:
-    runs-on: macos-14
-
+    name: CPU parity (${{ matrix.os }}, Ruby ${{ matrix.ruby }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["ubuntu-24.04"]' || '["ubuntu-24.04", "macos-15"]') }}
+        ruby: ["3.4", "4.0", "4.1"]
+    runs-on: ${{ matrix.os }}
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: 2
+      OPENBLAS_NUM_THREADS: 1
+      PYTHON_BIN: python
+      MLX_DEFAULT_DEVICE: cpu
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
-          submodules: recursive
+          submodules: true
+          persist-credentials: false
 
-      - name: Parse tool versions
-        id: tool-versions
-        shell: bash
-        run: |
-          ruby_version="$(awk '$1 == "ruby" { print $2 }' .tool-versions)"
-          python_version="$(awk '$1 == "python" { print $2 }' .tool-versions)"
-
-          if [[ -z "${ruby_version}" || -z "${python_version}" ]]; then
-            echo "Failed to parse ruby/python from .tool-versions"
-            exit 1
-          fi
-
-          echo "ruby=${ruby_version}" >> "${GITHUB_OUTPUT}"
-          echo "python=${python_version}" >> "${GITHUB_OUTPUT}"
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
-          python-version: ${{ steps.tool-versions.outputs.python }}
+          python-version: "3.12"
           cache: pip
+          cache-dependency-path: benchmark/requirements.txt
 
-      - name: Set up Ruby
-        uses: ruby/setup-ruby@v1
+      - name: Install native dependencies
+        run: python -m pip install "cmake>=3.25,<4"
+
+      - name: Install BLAS and LAPACK
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential libopenblas-dev liblapacke-dev
+
+      - name: Check Metal toolchain
+        if: runner.os == 'macOS'
+        run: xcrun --find metal || xcodebuild -downloadComponent MetalToolchain
+
+      - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: ${{ steps.tool-versions.outputs.ruby }}
+          ruby-version: ${{ matrix.ruby }}
           bundler-cache: true
 
-      - name: Verify Metal toolchain availability
-        shell: bash
-        run: |
-          xcrun -f metal
-          xcrun metal -v | head -n 1
-
-      - name: Install Python test dependencies
-        shell: bash
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt
-
-      - name: Run tests
-        env:
-          PYTHON_BIN: python
+      - name: Run offline Ruby tests for both variants
         run: bundle exec rake test
+
+      - name: Install Python reference packages
+        run: python -m pip install -r benchmark/requirements.txt
+
+      - name: Round-trip a local GGUF checkpoint and tokenizer
+        run: bundle exec ruby test/gguf_round_trip.rb
+
+      - name: Compare FLUX checkpoint loading and predictions to Python
+        run: bundle exec ruby test/flux_round_trip.rb
+
+      - name: Compare Whisper checkpoints, audio and tokens to Python
+        run: bundle exec ruby test/whisper_round_trip.rb
+
+      - name: Compare Ruby and Python on CPU
+        env:
+          SKIP_PYTHON_REQUIREMENTS: "1"
+          DEVICES: cpu
+        run: bundle exec rake benchmark benchmark:no_dsl
+
+      - name: Collect benchmark logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-cpu-${{ matrix.os }}-ruby-${{ matrix.ruby }}
+          path: |
+            tmp/benchmark/logs
+            tmp/benchmark/results

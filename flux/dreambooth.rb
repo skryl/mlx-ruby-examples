@@ -2,14 +2,26 @@
 
 require "json"
 require "optparse"
+require "ostruct"
 require "pathname"
 
-require_relative "flux"
-require_relative "txt2image"
+require File.expand_path("flux", File.dirname(__FILE__))
+require File.expand_path("txt2image", File.dirname(__FILE__))
 
 module FluxExample
   module Dreambooth
     module_function
+
+    def learning_rate(options)
+      updates = options[:iterations].fdiv(options[:grad_accumulate]).ceil
+      warmup_steps = options[:warmup_steps].clamp(0, updates - 1)
+      rate = options[:learning_rate]
+      decay = MLX::Optimizers.cosine_decay(rate, decay_steps: updates - warmup_steps)
+      return decay if warmup_steps.zero?
+
+      warmup = MLX::Optimizers.linear_schedule(0.0, rate, steps: warmup_steps)
+      MLX::Optimizers.join_schedules([warmup, decay], [warmup_steps])
+    end
 
     def generate_progress_images(iteration, flux, options)
       out_dir = Pathname.new(options[:output_dir])
@@ -24,6 +36,7 @@ module FluxExample
         n_images: n_images,
         num_steps: options[:progress_steps],
         latent_size: FluxExample::CLI.to_latent_size(options[:resolution]),
+        reload_text_encoders: false,
         progress: false
       )
       grid = FluxExample::CLI.make_grid(x, n_rows)
@@ -36,14 +49,12 @@ module FluxExample
       out_dir.mkpath
       out_file = out_dir.join(adapter_name)
       puts "Saving #{out_file}"
-      flux.flow.save_weights(out_file.to_s)
-
-      meta_path = out_dir.join("#{adapter_name}.json")
-      meta = {
-        "lora_rank" => options[:lora_rank],
-        "lora_blocks" => options[:lora_blocks]
-      }
-      File.binwrite(meta_path.to_s, JSON.pretty_generate(meta))
+      weights = MLX::Utils.tree_flatten(flux.flow.trainable_parameters, destination: {})
+      if weights.empty? || weights.keys.any? { |key| !key.end_with?(".lora_a", ".lora_b") }
+        raise "Expected only trainable LoRA parameters"
+      end
+      metadata = { "lora_rank" => options[:lora_rank].to_s, "lora_blocks" => options[:lora_blocks].to_s }
+      MLX::Core.save_safetensors(out_file.to_s, weights, metadata: metadata)
     end
   end
 end
@@ -70,6 +81,7 @@ if $PROGRAM_NAME == __FILE__
 
   parser = OptionParser.new do |opts|
     opts.banner = "Usage: ruby flux/dreambooth.rb [options] DATASET"
+    FluxExample::CLI.add_model_options(opts, options)
     opts.on("--model NAME", String, "dev or schnell") { |v| options[:model] = v }
     opts.on("--guidance N", Float, "Guidance factor") { |v| options[:guidance] = v }
     opts.on("--iterations N", Integer, "Train iterations") { |v| options[:iterations] = v }
@@ -95,28 +107,35 @@ if $PROGRAM_NAME == __FILE__
     raise OptionParser::MissingArgument, "--progress-prompt"
   end
 
+  %i[iterations batch_size grad_accumulate progress_every checkpoint_every num_augmentations].each do |key|
+    raise OptionParser::InvalidArgument, "#{key} must be positive" unless options.fetch(key).positive?
+  end
+  unless options[:resolution].size == 2 && options[:resolution].all? { |n| n.positive? && (n % 16).zero? }
+    raise OptionParser::InvalidArgument, "Resolution must be HxW with positive dimensions divisible by 16"
+  end
+
   output_path = Pathname.new(options[:output_dir])
   output_path.mkpath
   FluxExample.save_config(options, output_path.join("adapter_config.json"))
 
   MLX::Core.random_seed(0x0F0F0F0F)
-  flux = FluxExample::FluxPipeline.new("flux-#{options[:model]}")
+  flux = FluxExample::CLI.load_pipeline(options)
+  flux.flow.freeze
   flux.linear_to_lora_layers(rank: options[:lora_rank], num_blocks: options[:lora_blocks])
 
   total_params = MLX::Utils.tree_flatten(flux.flow.trainable_parameters).sum { |_k, v| v.size }
   puts format("Training %.3fM parameters", total_params / 1024.0 / 1024.0)
 
-  optimizer = MLX::Optimizers::Adam.new(learning_rate: options[:learning_rate])
+  optimizer = MLX::Optimizers::Adam.new(learning_rate: FluxExample::Dreambooth.learning_rate(options))
 
   dataset = FluxExample.load_dataset(dataset_name)
   trainer = FluxExample::Trainer.new(flux, dataset, OpenStruct.new(options))
   trainer.encode_dataset
 
-  guidance = MLX::Core.full([options[:batch_size]], options[:guidance], flux.dtype)
-
   FluxExample::Dreambooth.generate_progress_images(0, flux, options)
 
   grads_acc = nil
+  accumulated = 0
   losses = []
   step_fn = MLX::NN.value_and_grad(
     flux.flow,
@@ -126,8 +145,9 @@ if $PROGRAM_NAME == __FILE__
   )
 
   iter = trainer.iterate(options[:batch_size])
-  MLX::DSL::Data.from(0...options[:iterations]).each do |i|
+  trainer.training_steps(options[:iterations]).each do |i|
     x, t5_feat, clip_feat = iter.next
+    guidance = MLX::Core.full([x.shape[0]], options[:guidance], flux.dtype)
     loss, grads = step_fn.call(x, t5_feat, clip_feat, guidance)
 
     if grads_acc.nil?
@@ -136,11 +156,13 @@ if $PROGRAM_NAME == __FILE__
       grads_acc = MLX::Utils.tree_map(lambda { |a, b| MLX::Core.add(a, b) }, grads_acc, grads)
     end
 
-    if ((i + 1) % options[:grad_accumulate]).zero?
-      scale = 1.0 / options[:grad_accumulate]
+    accumulated += 1
+    if accumulated == options[:grad_accumulate] || i + 1 == options[:iterations]
+      scale = 1.0 / accumulated
       grads_acc = MLX::Utils.tree_map(lambda { |g| MLX::Core.multiply(scale, g) }, grads_acc)
       optimizer.update(flux.flow, grads_acc)
       grads_acc = nil
+      accumulated = 0
       MLX::Core.eval(flux.flow.parameters, optimizer.state)
     end
 
@@ -158,10 +180,10 @@ if $PROGRAM_NAME == __FILE__
     end
 
     if ((i + 1) % options[:checkpoint_every]).zero?
-      FluxExample::Dreambooth.save_adapters(format("%07d_adapters.npz", i + 1), flux, options)
+      FluxExample::Dreambooth.save_adapters(format("%07d_adapters.safetensors", i + 1), flux, options)
     end
   end
 
-  FluxExample::Dreambooth.save_adapters("final_adapters.npz", flux, options)
+  FluxExample::Dreambooth.save_adapters("final_adapters.safetensors", flux, options)
   puts "Training successful."
 end

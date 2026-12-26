@@ -1,3 +1,3 @@
 # frozen_string_literal: true
 
-require_relative "../t5/model"
+require File.expand_path("../t5/model", File.dirname(__FILE__))

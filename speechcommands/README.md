@@ -1,57 +1,32 @@
-# Speech Commands KWT (MLX Ruby + DSL)
+# Speech Commands Keyword Transformer
 
-Ruby port of `mlx-examples/speechcommands`.
-
-## Files
-
-- `kwt.rb`: Keyword Transformer model (`KWT`, `kwt1`, `kwt2`, `kwt3`).
-- `dataset.rb`: dataset utility with synthetic MFSC-like splits and optional NPZ loading.
-- `main.rb`: training/evaluation loop.
-- `test.rb`: local forward/training/smoke tests.
-
-## Data Modes
-
-- `--synthetic` (default): generates MFSC-like random data for quick local testing.
-- `--real`: loads preprocessed arrays from `--data-file`.
-  - expected keys: `train_audio`, `train_label`, `validation_audio`, `validation_label`, `test_audio`, `test_label`.
-
-## Run
-
-Fast synthetic smoke run:
+Try the keyword classifier with synthetic audio features. Choose `kwt1`,
+`kwt2` or `kwt3` with `--arch`.
 
 ```bash
-ruby speechcommands/main.rb \
-  --cpu \
-  --synthetic \
-  --epochs 1 \
-  --batch-size 32 \
-  --num-classes 12 \
-  --train-samples 256 \
-  --val-samples 64 \
-  --test-samples 64
+bundle exec ruby speechcommands/test.rb
+bundle exec ruby no_dsl/speechcommands/test.rb
+bundle exec ruby speechcommands/main.rb --cpu --synthetic --epochs 1 --batch-size 32 \
+  --num-classes 12 --train-samples 256 --val-samples 64 --test-samples 64
 ```
 
-Run with preprocessed real arrays:
+## Train on preprocessed features
+
+`--real` expects a single NPZ file with a feature array and integer labels
+for each split. The default feature shape is `[N,98,40,1]`. Match
+`--num-classes` to your labels.
+
+| Split | Features | Labels |
+| --- | --- | --- |
+| Training | `train_audio` | `train_label` |
+| Validation | `validation_audio` | `validation_label` |
+| Test | `test_audio` | `test_label` |
 
 ```bash
-ruby speechcommands/main.rb \
-  --real \
+bundle exec ruby speechcommands/main.rb --real \
   --data-file speechcommands/data/speechcommands_mfsc.npz \
-  --arch kwt1 \
-  --epochs 100 \
-  --batch-size 256
+  --arch kwt1 --epochs 100 --batch-size 256
 ```
 
-## DSL Notes
-
-- `main.rb` now uses DSL trainer flows for monitoring, patience, and best-checkpoint handling.
-- Useful flags for DSL monitoring behavior:
-  - `--patience N`
-  - `--min-delta N`
-  - `--best-ckpt PATH`
-
-## Test
-
-```bash
-ruby speechcommands/test.rb
-```
+For the DSL trainer, use `--patience` and `--min-delta` to control early
+stopping on validation loss and `--best-ckpt PATH` to keep the best weights.

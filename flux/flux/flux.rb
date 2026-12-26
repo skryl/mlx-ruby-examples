@@ -1,24 +1,25 @@
 # frozen_string_literal: true
 
-require_relative "lora"
-require_relative "sampler"
-require_relative "utils"
+require File.expand_path("lora", File.dirname(__FILE__))
+require File.expand_path("sampler", File.dirname(__FILE__))
+require File.expand_path("utils", File.dirname(__FILE__))
 
 module FluxExample
   class FluxPipeline
     attr_reader :dtype, :name, :t5_padding, :ae, :flow, :clip, :clip_tokenizer, :t5, :t5_tokenizer, :sampler
 
-    def initialize(name, t5_padding: true, hf_download: true, python_bin: ENV.fetch("PYTHON_BIN", "python3"))
+    def initialize(name, t5_padding: true, hf_download: true, model_dir: nil,
+                   python_bin: ENV.fetch("PYTHON_BIN", "python3"), params: nil, ae_params: nil)
       @dtype = MLX::Core.bfloat16
       @name = FluxExample.resolve_model_name(name)
       @t5_padding = t5_padding
 
-      @ae = FluxExample.load_ae(@name, hf_download_enabled: hf_download, python_bin: python_bin)
-      @flow = FluxExample.load_flow_model(@name, hf_download_enabled: hf_download, python_bin: python_bin)
-      @clip = FluxExample.load_clip(@name)
-      @clip_tokenizer = FluxExample.load_clip_tokenizer(@name)
-      @t5 = FluxExample.load_t5(@name)
-      @t5_tokenizer = FluxExample.load_t5_tokenizer(@name)
+      @assets = Assets.new(@name, hf_download_enabled: hf_download, model_dir: model_dir, python_bin: python_bin)
+      @ae = @assets.autoencoder(params: ae_params)
+      @flow = @assets.flow(params: params)
+      @clip_tokenizer = @assets.clip_tokenizer
+      @t5_tokenizer = @assets.t5_tokenizer
+      reload_text_encoders
       @sampler = FluxSampler.new(@name)
     end
 
@@ -27,8 +28,8 @@ module FluxExample
     end
 
     def reload_text_encoders
-      @t5 = FluxExample.load_t5(name)
-      @clip = FluxExample.load_clip(name)
+      @t5 = @assets.t5
+      @clip = @assets.clip
     end
 
     def tokenize(text)
@@ -43,16 +44,9 @@ module FluxExample
       x = MLX::Core.transpose(x, [0, 1, 3, 5, 2, 4])
       x = MLX::Core.reshape(x, [b, h * w / 4, c * 4])
 
-      i = Array.new(h / 2) { Array.new(w / 2, 0) }
-      x_ids = []
-      (0...(h / 2)).each do |jj|
-        (0...(w / 2)).each do |kk|
-          x_ids << [0, jj, kk]
-        end
-      end
-      x_ids = Array.new(b) { x_ids }
-      x_ids = MLX::Core.array(x_ids, MLX::Core.int32)
-
+      rows, cols = MLX::Core.meshgrid(MLX::Core.arange(h / 2), MLX::Core.arange(w / 2), indexing: "ij")
+      ids = MLX::Core.stack([MLX::Core.zeros_like(rows), rows, cols], axis: -1)
+      x_ids = MLX::Core.broadcast_to(ids.reshape(1, -1, 3), [b, h * w / 4, 3])
       [x, x_ids]
     end
 
@@ -115,9 +109,9 @@ module FluxExample
       latent_size: [64, 64],
       seed: nil
     )
-      MLX::Core.random_seed(seed.to_i) unless seed.nil?
+      key = MLX::Core::Random.key(seed) unless seed.nil?
 
-      x_t = sampler.sample_prior([n_images, latent_size[0], latent_size[1], 16], dtype: dtype)
+      x_t = sampler.sample_prior([n_images, latent_size[0], latent_size[1], 16], dtype: dtype, key: key)
       x_t, x_ids = prepare_latent_images(x_t)
 
       t5_tokens, clip_tokens = tokenize(text)
@@ -170,8 +164,8 @@ module FluxExample
       self.reload_text_encoders if reload_text_encoders
 
       x_t = nil
-      latents.each do |latent|
-        x_t = latent
+      num_steps.times do
+        x_t = latents.next
         MLX::Core.eval(x_t)
       end
 
@@ -189,15 +183,16 @@ module FluxExample
       out
     end
 
-    def training_loss(x0, t5_features, clip_features, guidance)
+    def training_loss(x0, t5_features, clip_features, guidance, key: nil)
       txt = t5_features
       txt_ids = MLX::Core.zeros([txt.shape[0], txt.shape[1], 3], MLX::Core.int32)
       vec = clip_features
 
       x0, x_ids = prepare_latent_images(x0)
 
-      t = sampler.random_timesteps(x0.shape[0], x0.shape[1], dtype: dtype)
-      eps = MLX::Core.normal(x0.shape).astype(dtype)
+      keys = MLX::Core::Random.split(key) if key
+      t = sampler.random_timesteps(x0.shape[0], x0.shape[1], dtype: dtype, key: keys&.[](0))
+      eps = sampler.sample_prior(x0.shape, dtype: dtype, key: keys&.[](1))
       x_t = sampler.add_noise(x0, t, noise: eps)
       x_t = MLX::Core.stop_gradient(x_t)
 
@@ -216,11 +211,12 @@ module FluxExample
     end
 
     def linear_to_lora_layers(rank: 8, num_blocks: -1)
+      raise ArgumentError, "LoRA rank must be positive" unless rank.positive?
+      raise ArgumentError, "LoRA block count must be positive or -1" unless num_blocks == -1 || num_blocks.positive?
+
       all_blocks = (flow.double_blocks + flow.single_blocks).reverse
       nb = (num_blocks.positive? ? num_blocks : all_blocks.length)
       all_blocks.first(nb).each do |block|
-        next unless block.respond_to?(:named_modules)
-
         loras = []
         block.named_modules.each do |module_name, module_obj|
           if module_obj.is_a?(MLX::NN::Linear)
@@ -229,28 +225,18 @@ module FluxExample
         end
         next if loras.empty?
 
-        begin
-          block.update_modules(MLX::Utils.tree_unflatten(loras))
-        rescue StandardError
-          # Best effort: some module trees are not directly swappable in-place.
-        end
+        block.update_modules(MLX::Utils.tree_unflatten(loras))
       end
     end
 
     def fuse_lora_layers
       fused = []
-      return unless flow.respond_to?(:named_modules)
-
       flow.named_modules.each do |module_name, module_obj|
         fused << [module_name, module_obj.fuse] if module_obj.is_a?(LoRALinear) && module_obj.respond_to?(:fuse)
       end
       return if fused.empty?
 
-      begin
-        flow.update_modules(MLX::Utils.tree_unflatten(fused))
-      rescue StandardError
-        # Best effort fuse; ignore unsupported module-path shapes.
-      end
+      flow.update_modules(MLX::Utils.tree_unflatten(fused))
     end
 
     private
@@ -258,9 +244,7 @@ module FluxExample
     def repeat_axis0(x, repeats)
       return x if repeats <= 1
 
-      arr = x.to_a
-      out = arr.flat_map { |row| Array.new(repeats) { row } }
-      MLX::Core.array(out, x.dtype)
+      MLX::Core.repeat(x, repeats, axis: 0)
     end
   end
 end

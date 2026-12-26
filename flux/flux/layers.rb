@@ -1,8 +1,5 @@
 # frozen_string_literal: true
 
-require "ostruct"
-
-
 require "mlx"
 
 module FluxExample
@@ -17,6 +14,21 @@ module FluxExample
       sinx = MLX::Core.sin(x)
       pe = MLX::Core.stack([cosx, MLX::Core.multiply(-1.0, sinx), sinx, cosx], -1)
       MLX::Core.reshape(pe, pe.shape[0...-1] + [2, 2])
+    end
+
+    def apply_rope(x, pe)
+      # The last two dimensions of pe hold the rotation matrix for each pair.
+      pairs = x.reshape(*x.shape.first(3), -1, 1, 2)
+      (pairs * pe).sum(axis: -1).reshape(x.shape)
+    end
+
+    def attention(q, k, v, pe, scale: q.shape.last**-0.5)
+      if pe
+        q = apply_rope(q, pe)
+        k = apply_rope(k, pe)
+      end
+      y = MLX::Core::Fast.scaled_dot_product_attention(q, k, v, scale: scale)
+      y.transpose(0, 2, 1, 3).reshape(q.shape[0], q.shape[2], -1)
     end
 
     def timestep_embedding(t, dim, max_period: 10_000, time_factor: 1000.0)
@@ -77,7 +89,7 @@ module FluxExample
   end
 
   class SelfAttention < MLX::NN::Module
-    attr_reader :num_heads
+    attr_accessor :num_heads
 
     def initialize(dim:, num_heads: 8, qkv_bias: false)
       super()
@@ -91,19 +103,17 @@ module FluxExample
       self.proj = MLX::NN::Linear.new(dim, dim)
     end
 
-    def call(x, _pe = nil)
-      h = num_heads
-      b, l, _d = x.shape
-      qkv_val = qkv.call(x)
-      q, k, v = MLX::Core.split(qkv_val, 3, -1)
-      q = MLX::Core.transpose(MLX::Core.reshape(q, [b, l, h, @head_dim]), [0, 2, 1, 3])
-      k = MLX::Core.transpose(MLX::Core.reshape(k, [b, l, h, @head_dim]), [0, 2, 1, 3])
-      v = MLX::Core.transpose(MLX::Core.reshape(v, [b, l, h, @head_dim]), [0, 2, 1, 3])
+    def projections(x)
+      batch, length, = x.shape
+      q, k, v = qkv.call(x).split(3, axis: -1).map do |part|
+        part.reshape(batch, length, num_heads, @head_dim).transpose(0, 2, 1, 3)
+      end
       q, k = norm.call(q, k)
-      y = MLX::Core.scaled_dot_product_attention(q, k, v, @scale, nil)
-      y = MLX::Core.transpose(y, [0, 2, 1, 3])
-      y = MLX::Core.reshape(y, [b, l, h * @head_dim])
-      proj.call(y)
+      [q, k, v]
+    end
+
+    def call(x, pe = nil)
+      proj.call(Layers.attention(*projections(x), pe, scale: @scale))
     end
   end
 
@@ -127,7 +137,7 @@ module FluxExample
   end
 
   class DoubleStreamBlock < MLX::NN::Module
-    attr_accessor :num_heads, :hidden_size, :sharding_group
+    attr_accessor :num_heads, :hidden_size
 
     def initialize(hidden_size, num_heads, mlp_ratio:, qkv_bias: false)
       super()
@@ -139,21 +149,24 @@ module FluxExample
       self.img_norm1 = MLX::NN::LayerNorm.new(hidden_size, affine: false, eps: 1e-6)
       self.img_attn = SelfAttention.new(dim: hidden_size, num_heads: num_heads, qkv_bias: qkv_bias)
       self.img_norm2 = MLX::NN::LayerNorm.new(hidden_size, affine: false, eps: 1e-6)
-      self.img_mlp_1 = MLX::NN::Linear.new(hidden_size, mlp_hidden_dim, bias: true)
-      self.img_mlp_2 = MLX::NN::Linear.new(mlp_hidden_dim, hidden_size, bias: true)
+      self.img_mlp = MLX::NN::Sequential.new(
+        MLX::NN::Linear.new(hidden_size, mlp_hidden_dim),
+        MLX::NN::GELU.new("tanh"),
+        MLX::NN::Linear.new(mlp_hidden_dim, hidden_size)
+      )
 
       self.txt_mod = Modulation.new(dim: hidden_size, double: true)
       self.txt_norm1 = MLX::NN::LayerNorm.new(hidden_size, affine: false, eps: 1e-6)
       self.txt_attn = SelfAttention.new(dim: hidden_size, num_heads: num_heads, qkv_bias: qkv_bias)
       self.txt_norm2 = MLX::NN::LayerNorm.new(hidden_size, affine: false, eps: 1e-6)
-      self.txt_mlp_1 = MLX::NN::Linear.new(hidden_size, mlp_hidden_dim, bias: true)
-      self.txt_mlp_2 = MLX::NN::Linear.new(mlp_hidden_dim, hidden_size, bias: true)
-
-      @sharding_group = nil
+      self.txt_mlp = MLX::NN::Sequential.new(
+        MLX::NN::Linear.new(hidden_size, mlp_hidden_dim),
+        MLX::NN::GELU.new("tanh"),
+        MLX::NN::Linear.new(mlp_hidden_dim, hidden_size)
+      )
     end
 
     def call(img:, txt:, vec:, pe: nil)
-      _ = pe
       img_mod1, img_mod2 = img_mod.call(vec)
       txt_mod1, txt_mod2 = txt_mod.call(vec)
 
@@ -166,27 +179,17 @@ module FluxExample
         txt_mod1.shift
       )
 
-      img_attn_out = img_attn.call(img_modulated)
-      txt_attn_out = txt_attn.call(txt_modulated)
+      # Both streams attend to all text and image tokens, in positional ID order.
+      text = txt_attn.projections(txt_modulated)
+      image = img_attn.projections(img_modulated)
+      q, k, v = text.zip(image).map { |pair| MLX::Core.concatenate(pair, axis: 2) }
+      joint = Layers.attention(q, k, v, pe)
+      txt_context, img_context = joint.split([txt.shape[1]], axis: 1)
 
-      img = MLX::Core.add(img, MLX::Core.multiply(img_mod1.gate, img_attn_out))
-      txt = MLX::Core.add(txt, MLX::Core.multiply(txt_mod1.gate, txt_attn_out))
-
-      img_mlp_in = MLX::Core.add(
-        MLX::Core.multiply(MLX::Core.add(1.0, img_mod2.scale), img_norm2.call(img)),
-        img_mod2.shift
-      )
-      img_mlp_out = img_mlp_2.call(MLX::NN.gelu(img_mlp_1.call(img_mlp_in)))
-
-      txt_mlp_in = MLX::Core.add(
-        MLX::Core.multiply(MLX::Core.add(1.0, txt_mod2.scale), txt_norm2.call(txt)),
-        txt_mod2.shift
-      )
-      txt_mlp_out = txt_mlp_2.call(MLX::NN.gelu(txt_mlp_1.call(txt_mlp_in)))
-
-      img = MLX::Core.add(img, MLX::Core.multiply(img_mod2.gate, img_mlp_out))
-      txt = MLX::Core.add(txt, MLX::Core.multiply(txt_mod2.gate, txt_mlp_out))
-
+      img = img + img_mod1.gate * img_attn.proj.call(img_context)
+      txt = txt + txt_mod1.gate * txt_attn.proj.call(txt_context)
+      img = img + img_mod2.gate * img_mlp.call((1 + img_mod2.scale) * img_norm2.call(img) + img_mod2.shift)
+      txt = txt + txt_mod2.gate * txt_mlp.call((1 + txt_mod2.scale) * txt_norm2.call(txt) + txt_mod2.shift)
       [img, txt]
     end
   end
@@ -211,7 +214,6 @@ module FluxExample
     end
 
     def call(x, vec:, pe: nil)
-      _ = pe
       b, l, _ = x.shape
       mod, = modulation.call(vec)
       x_mod = MLX::Core.add(
@@ -226,11 +228,8 @@ module FluxExample
       k = MLX::Core.transpose(MLX::Core.reshape(k, [b, l, num_heads, @head_dim]), [0, 2, 1, 3])
       v = MLX::Core.transpose(MLX::Core.reshape(v, [b, l, num_heads, @head_dim]), [0, 2, 1, 3])
       q, k = norm.call(q, k)
-      attn_out = MLX::Core.scaled_dot_product_attention(q, k, v, @scale, nil)
-      attn_out = MLX::Core.transpose(attn_out, [0, 2, 1, 3])
-      attn_out = MLX::Core.reshape(attn_out, [b, l, hidden_size])
-
-      y = MLX::Core.concatenate([attn_out, MLX::NN.gelu(mlp)], 2)
+      attn_out = Layers.attention(q, k, v, pe, scale: @scale)
+      y = MLX::Core.concatenate([attn_out, MLX::NN.gelu_approx(mlp)], axis: 2)
       y = linear2.call(y)
       MLX::Core.add(x, MLX::Core.multiply(mod.gate, y))
     end
@@ -241,14 +240,13 @@ module FluxExample
       super()
       self.norm_final = MLX::NN::LayerNorm.new(hidden_size, affine: false, eps: 1e-6)
       self.linear = MLX::NN::Linear.new(hidden_size, patch_size * patch_size * out_channels, bias: true)
-      self.mod1 = MLX::NN::Linear.new(hidden_size, hidden_size, bias: true)
-      self.mod2 = MLX::NN::Linear.new(hidden_size, hidden_size, bias: true)
+      self.adaLN_modulation = MLX::NN::Sequential.new(
+        MLX::NN::SiLU.new, MLX::NN::Linear.new(hidden_size, 2 * hidden_size)
+      )
     end
 
     def call(x, vec)
-      h = MLX::NN.silu(vec)
-      shift = mod1.call(h)
-      scale = mod2.call(h)
+      shift, scale = adaLN_modulation.call(vec).split(2, axis: 1)
       y = MLX::Core.add(
         MLX::Core.multiply(MLX::Core.add(1.0, MLX::Core.expand_dims(scale, 1)), norm_final.call(x)),
         MLX::Core.expand_dims(shift, 1)

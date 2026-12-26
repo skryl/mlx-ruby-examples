@@ -2,11 +2,12 @@
 
 require "optparse"
 require "pathname"
+require "fileutils"
 
-require_relative "audio"
-require_relative "tokenizer"
-require_relative "transcribe"
-require_relative "writers"
+require File.expand_path("audio", File.dirname(__FILE__))
+require File.expand_path("tokenizer", File.dirname(__FILE__))
+require File.expand_path("transcribe", File.dirname(__FILE__))
+require File.expand_path("writers", File.dirname(__FILE__))
 
 module WhisperExample
   module CLI
@@ -23,7 +24,14 @@ module WhisperExample
         opts.on("--verbose BOOL", String, "Verbose output (true/false)") { |v| options[:verbose] = v.downcase == "true" }
         opts.on("--task TASK", String, "transcribe|translate") { |v| options[:task] = v }
         opts.on("--language LANG", String, "Language code") { |v| options[:language] = v }
-        opts.on("--temperature N", Float, "Decoding temperature") { |v| options[:temperature] = v }
+        opts.on("--temperature LIST", String, "Temperature or comma-separated retry temperatures") do |v|
+          options[:temperature] = v.split(",").map { |entry| Float(entry) }
+        end
+        opts.on("--clip-timestamps TIMES", String, "Comma-separated start and end times in seconds") do |v|
+          options[:clip_timestamps] = v
+        end
+        opts.on("--initial-prompt TEXT", String, "Prompt for the first window") { |v| options[:initial_prompt] = v }
+        opts.on("--without-timestamps", "Decode text only") { options[:without_timestamps] = true }
         opts.on("--word-timestamps BOOL", String, "Enable word timestamps") { |v| options[:word_timestamps] = v.downcase == "true" }
         opts.on("--fp16 BOOL", String, "Use float16") { |v| options[:fp16] = v.downcase == "true" }
       end
@@ -51,22 +59,14 @@ module WhisperExample
         return 2
       end
 
-      Dir.mkdir(options[:output_dir]) unless Dir.exist?(options[:output_dir])
+      FileUtils.mkdir_p(options[:output_dir])
       writer = Writers.get_writer(options[:output_format], options[:output_dir])
 
       audio_inputs.each do |audio_obj|
         output_name = options[:output_name] || (audio_obj == "-" ? "content" : Pathname.new(audio_obj).basename.sub_ext("").to_s)
         input_audio = audio_obj == "-" ? Audio.load_audio(from_stdin: true) : audio_obj
-        result = Transcribe.transcribe(
-          input_audio,
-          path_or_hf_repo: options[:model],
-          verbose: options[:verbose],
-          task: options[:task],
-          language: options[:language],
-          temperature: options[:temperature],
-          word_timestamps: options[:word_timestamps],
-          fp16: options[:fp16]
-        )
+        kwargs = options.except(:model, :output_name, :output_dir, :output_format)
+        result = Transcribe.transcribe(input_audio, path_or_hf_repo: options[:model], **kwargs)
         writer.call(result, output_name)
       end
 

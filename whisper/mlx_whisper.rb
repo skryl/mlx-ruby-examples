@@ -1,14 +1,14 @@
 # frozen_string_literal: true
 
-require_relative "_version"
-require_relative "audio"
-require_relative "decoding"
-require_relative "load_models"
-require_relative "timing"
-require_relative "tokenizer"
-require_relative "transcribe"
-require_relative "whisper"
-require_relative "writers"
+require File.expand_path("_version", File.dirname(__FILE__))
+require File.expand_path("audio", File.dirname(__FILE__))
+require File.expand_path("decoding", File.dirname(__FILE__))
+require File.expand_path("load_models", File.dirname(__FILE__))
+require File.expand_path("timing", File.dirname(__FILE__))
+require File.expand_path("tokenizer", File.dirname(__FILE__))
+require File.expand_path("transcribe", File.dirname(__FILE__))
+require File.expand_path("whisper", File.dirname(__FILE__))
+require File.expand_path("writers", File.dirname(__FILE__))
 
 module WhisperExample
   module_function

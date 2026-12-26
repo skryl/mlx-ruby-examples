@@ -5,6 +5,8 @@ require "securerandom"
 require "tmpdir"
 require "time"
 
+require_relative "../support/device"
+require_relative "../support/training_checkpoint"
 require_relative "datasets"
 require_relative "gcn"
 
@@ -48,7 +50,7 @@ module GcnExample
     end
 
     def run(options)
-      MLX::Core.set_default_device(MLX::Core.cpu) if options[:cpu]
+      ExampleDevice.apply!(options)
       MLX::Core.random_seed(options[:seed])
 
       x, y, adj = Datasets.load_data(
@@ -74,7 +76,12 @@ module GcnExample
       MLX::Core.eval(gcn.parameters)
 
       optimizer = MLX::Optimizers::Adam.new(learning_rate: options[:lr])
+      run_bundle_path = options[:run_bundle_path]
       best_ckpt = options[:best_ckpt]
+      best_ckpt = File.expand_path(best_ckpt) unless best_ckpt.to_s.empty?
+      if best_ckpt.to_s.empty? && !run_bundle_path.to_s.empty?
+        best_ckpt = TrainingCheckpoint.for_bundle(run_bundle_path)
+      end
       created_temp_checkpoint = false
       if best_ckpt.nil? || best_ckpt.empty?
         best_ckpt = File.join(Dir.tmpdir, "gcn_best_#{SecureRandom.hex(8)}.npz")
@@ -91,9 +98,8 @@ module GcnExample
         },
         retention: { keep_last_n: 1 }
       }
-      resume_source = options[:resume_from]
-      artifact_kwargs[:resume] = resume_source unless resume_source.nil? || resume_source.empty?
-      run_bundle_path = options[:run_bundle_path]
+      resume_source = TrainingCheckpoint.resolve(options[:resume_from])
+      artifact_kwargs[:resume] = resume_source if resume_source
       unless run_bundle_path.nil? || run_bundle_path.empty?
         artifact_kwargs[:run_bundle] = {
           enabled: true,
@@ -182,9 +188,7 @@ module GcnExample
 
       gcn
     ensure
-      if created_temp_checkpoint && !best_ckpt.nil? && File.exist?(best_ckpt)
-        File.delete(best_ckpt)
-      end
+      TrainingCheckpoint.remove_temporary(best_ckpt) if created_temp_checkpoint && best_ckpt
     end
   end
 end
@@ -201,7 +205,6 @@ if $PROGRAM_NAME == __FILE__
     patience: 20,
     min_delta: 0.0,
     epochs: 100,
-    cpu: false,
     seed: 0,
     synthetic: true,
     synthetic_nodes: 512,
@@ -228,7 +231,7 @@ if $PROGRAM_NAME == __FILE__
     opts.on("--min-delta N", Float, "Minimum val-loss delta for improvement") { |v| options[:min_delta] = v }
     opts.on("--epochs N", Integer, "Training epochs") { |v| options[:epochs] = v }
     opts.on("--seed N", Integer, "PRNG seed") { |v| options[:seed] = v }
-    opts.on("--cpu", "Use CPU device") { options[:cpu] = true }
+    ExampleDevice.add_options(opts, options)
     opts.on("--synthetic", "Use synthetic graph data") { options[:synthetic] = true }
     opts.on("--real", "Use real Cora dataset") { options[:synthetic] = false }
     opts.on("--synthetic-nodes N", Integer, "Synthetic graph node count") { |v| options[:synthetic_nodes] = v }

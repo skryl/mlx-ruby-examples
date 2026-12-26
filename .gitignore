@@ -5,7 +5,8 @@ benchmark/results/
 tmp/
 
 # Model weights and checkpoints
-**/weights/
+**/weights/*
+!bert/weights/.gitignore
 **/weights.npz
 *.safetensors
 *.ckpt

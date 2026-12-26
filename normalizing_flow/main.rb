@@ -3,6 +3,7 @@
 require "optparse"
 require "time"
 
+require_relative "../support/device"
 require_relative "flows"
 
 module NormalizingFlowExample
@@ -52,7 +53,7 @@ module NormalizingFlowExample
     end
 
     def run(options)
-      MLX::Core.set_default_device(MLX::Core.cpu) if options[:cpu]
+      ExampleDevice.apply!(options)
       MLX::Core.random_seed(options[:seed])
 
       x = get_moons_dataset(
@@ -144,7 +145,6 @@ if $PROGRAM_NAME == __FILE__
     n_layers: 4,
     learning_rate: 3e-4,
     noise: 0.06,
-    cpu: false,
     seed: 0,
     n_samples: 100_000,
     n_plot_samples: 100_000,
@@ -167,7 +167,7 @@ if $PROGRAM_NAME == __FILE__
     opts.on("--n-plot-samples N", Integer, "Samples per saved transform") { |v| options[:n_plot_samples] = v }
     opts.on("--output PATH", String, "Output .npz path for generated samples") { |v| options[:output] = v }
     opts.on("--report-every N", Integer, "Report interval in training steps") { |v| options[:report_every] = v }
-    opts.on("--cpu", "Use CPU device") { options[:cpu] = true }
+    ExampleDevice.add_options(opts, options)
   end
   parser.parse!
 

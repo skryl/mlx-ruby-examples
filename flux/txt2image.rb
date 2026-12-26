@@ -1,12 +1,32 @@
 # frozen_string_literal: true
 
+require "json"
 require "optparse"
 
-require_relative "flux"
+require File.expand_path("flux", File.dirname(__FILE__))
 
 module FluxExample
   module CLI
     module_function
+
+    def add_model_options(parser, options)
+      parser.on("--model-dir PATH", String, "Local FLUX checkpoint directory") { |v| options[:model_dir] = v }
+      parser.on("--offline", "Use compact synthetic weights without downloading") { options[:offline] = true }
+    end
+
+    def load_pipeline(options, **kwargs)
+      if options[:offline] && options[:model_dir]
+        raise OptionParser::InvalidArgument, "Use --offline or --model-dir, not both"
+      end
+
+      FluxPipeline.new(options[:model], model_dir: options[:model_dir], hf_download: !options[:offline], **kwargs)
+    end
+
+    def quantize_models(flux)
+      [flux.flow, flux.t5, flux.clip].each do |model|
+        MLX::NN.quantize(model, class_predicate: method(:quantization_predicate))
+      end
+    end
 
     def to_latent_size(image_size)
       h, w = image_size
@@ -25,13 +45,23 @@ module FluxExample
     end
 
     def load_adapter(flux, adapter_file, fuse: false)
-      return unless File.exist?(adapter_file)
-
-      weights = MLX::Core.load(adapter_file)
-      rank = 8
-      num_blocks = -1
+      if File.extname(adapter_file) == ".npz"
+        # Older Ruby runs wrote a separate JSON configuration next to the NPZ.
+        weights = MLX::Core.load(adapter_file)
+        metadata = JSON.parse(File.read("#{adapter_file}.json"))
+      else
+        weights, metadata = MLX::Core.load(adapter_file, return_metadata: true)
+      end
+      rank = Integer(metadata.fetch("lora_rank"))
+      num_blocks = Integer(metadata.fetch("lora_blocks"))
       flux.linear_to_lora_layers(rank: rank, num_blocks: num_blocks)
-      flux.flow.load_weights(weights.to_a, strict: false)
+      adapters = MLX::Utils.tree_flatten(flux.flow.parameters, destination: {}).select do |key, _|
+        key.end_with?(".lora_a", ".lora_b")
+      end
+      adapters.each do |key, tensor|
+        raise ArgumentError, "Missing or invalid #{key}" unless weights[key]&.shape == tensor.shape
+      end
+      flux.flow.load_weights(weights.slice(*adapters.keys), strict: false)
       flux.fuse_lora_layers if fuse
     end
 
@@ -94,6 +124,7 @@ if $PROGRAM_NAME == __FILE__
     t5_padding: true,
     quantize: false,
     preload_models: false,
+    offline: false,
     force_shard: false
   }
 
@@ -117,28 +148,40 @@ if $PROGRAM_NAME == __FILE__
     opts.on("--no-t5-padding", "Disable T5 tokenizer padding") { options[:t5_padding] = false }
     opts.on("--quantize", "Apply quantization to models") { options[:quantize] = true }
     opts.on("--preload-models", "Eagerly load model parameters") { options[:preload_models] = true }
-    opts.on("--force-shard", "Reserved distributed option (no-op in Ruby port)") { options[:force_shard] = true }
+    FluxExample::CLI.add_model_options(opts, options)
+    opts.on("--force-shard", "Shard the transformer even when images can be distributed") { options[:force_shard] = true }
   end
   parser.parse!
 
   prompt = ARGV.join(" ").strip
   raise OptionParser::MissingArgument, "PROMPT" if prompt.empty?
 
-  flux = FluxExample::FluxPipeline.new("flux-#{options[:model]}", t5_padding: options[:t5_padding])
   options[:steps] ||= (options[:model] == "dev" ? 50 : 2)
+  raise OptionParser::InvalidArgument, "--steps must be positive" unless options[:steps].positive?
+  raise OptionParser::InvalidArgument, "--n-images must be positive" unless options[:n_images].positive?
 
-  if !options[:adapter].nil?
-    FluxExample::CLI.load_adapter(flux, options[:adapter], fuse: options[:fuse_adapter])
+  group = MLX::Core::Distributed.init
+  # Keep the model and latent noise identical on every rank for tensor parallelism.
+  if group.size > 1 && options[:seed].nil?
+    options[:seed] = MLX::Core::Distributed.all_sum(MLX::Core::Random.randint(0, 2**20), group: group).item
+  end
+  MLX::Core::Random.seed(options[:seed]) if options[:seed]
+  flux = FluxExample::CLI.load_pipeline(options, t5_padding: options[:t5_padding])
+
+  gather = group.size > 1 && !options[:force_shard] && (options[:n_images] % group.size).zero?
+  shard = group.size > 1 && !gather
+
+  if options[:adapter]
+    FluxExample::CLI.load_adapter(flux, options[:adapter], fuse: options[:fuse_adapter] || shard)
   end
 
-  if options[:quantize]
-    begin
-      MLX::NN.quantize(flux.flow)
-      MLX::NN.quantize(flux.t5)
-      MLX::NN.quantize(flux.clip)
-    rescue StandardError
-      # Keep running even if quantization is unsupported in this environment.
-    end
+  FluxExample::CLI.quantize_models(flux) if options[:quantize]
+
+  if gather
+    options[:n_images] /= group.size
+    options[:seed] += group.rank
+  elsif shard
+    flux.flow.shard(group)
   end
 
   flux.ensure_models_are_loaded if options[:preload_models]
@@ -156,11 +199,9 @@ if $PROGRAM_NAME == __FILE__
   conditioning = latents.next
   MLX::Core.eval(*conditioning)
 
-  flux.reload_text_encoders
-
   x_t = nil
-  latents.each do |step_latent|
-    x_t = step_latent
+  options[:steps].times do
+    x_t = latents.next
     MLX::Core.eval(x_t)
   end
 
@@ -173,7 +214,9 @@ if $PROGRAM_NAME == __FILE__
     decoded << img
   end
   decoded = MLX::Core.concatenate(decoded, 0)
+  decoded = MLX::Core::Distributed.all_gather(decoded, group: group) if gather
   MLX::Core.eval(decoded)
+  exit 0 unless group.rank.zero?
 
   if options[:save_raw]
     stem = options[:output].sub(/\.[^.]+$/, "")

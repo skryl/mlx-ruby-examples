@@ -6,10 +6,6 @@ require "optparse"
 require "pathname"
 require "time"
 
-ROOT = File.expand_path("../..", __dir__)
-DSL_LIB = File.join(ROOT, "codex-dsl", "lib")
-$LOAD_PATH.unshift(DSL_LIB) unless $LOAD_PATH.include?(DSL_LIB)
-
 require "mlx"
 
 module MistralExample
@@ -296,7 +292,7 @@ module MistralExample
       if (tokens.length % tokens_per_eval).zero?
         MLX::Core.eval(*tokens)
         text = tokenizer.decode(tokens.map { |t| t.item.to_i })
-        print(text, end: "", flush: true)
+        ($stdout << text).flush
         tokens = []
       end
 
@@ -306,7 +302,7 @@ module MistralExample
     unless tokens.empty?
       MLX::Core.eval(*tokens)
       text = tokenizer.decode(tokens.map { |t| t.item.to_i })
-      print(text, flush: true)
+      ($stdout << text).flush
     end
     puts
     puts "------"

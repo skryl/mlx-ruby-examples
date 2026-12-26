@@ -3,8 +3,6 @@
 require "json"
 require "optparse"
 
-ROOT = File.expand_path("..", __dir__)
-
 require "mlx"
 require "mlx/dsl"
 require_relative "hf_bridge"
@@ -185,7 +183,7 @@ module BertExample
       raise ArgumentError, "config is missing required key(s): #{missing.join(', ')}"
     end
 
-    schema = BertConfig.from_hash(config)
+    schema = BertConfig.from_hash(config.slice(*REQUIRED_CONFIG_KEYS))
     model = Bert.new(
       vocab_size: schema.vocab_size,
       hidden_size: schema.hidden_size,

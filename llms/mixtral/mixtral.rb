@@ -5,8 +5,6 @@ require "open3"
 require "optparse"
 require "pathname"
 
-ROOT = File.expand_path("../..", __dir__)
-
 require "mlx"
 require "mlx/dsl"
 
@@ -327,7 +325,7 @@ if $PROGRAM_NAME == __FILE__
       eos_index = tokens.find_index { |t| t.item.to_i == tokenizer.eos_id }
       chunk = eos_index.nil? ? tokens : tokens.take(eos_index)
       text = tokenizer.decode(chunk.map { |t| t.item.to_i })
-      print(text, end: "", flush: true)
+      ($stdout << text).flush
       tokens = []
       if !eos_index.nil?
         stop = true
@@ -340,7 +338,7 @@ if $PROGRAM_NAME == __FILE__
   unless stop
     MLX::Core.eval(*tokens) unless tokens.empty?
     text = tokenizer.decode(tokens.map { |t| t.item.to_i })
-    print(text, flush: true)
+    ($stdout << text).flush
   end
   puts
 end

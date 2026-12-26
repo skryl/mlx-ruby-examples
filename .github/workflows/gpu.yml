@@ -1,0 +1,87 @@
+name: Metal GPU tests
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['update/**']
+    paths: ['.github/workflows/gpu.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  metal:
+    name: Metal parity (Ruby ${{ matrix.ruby }})
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby: ["3.4", "4.0", "4.1"]
+    runs-on: macos-26
+    timeout-minutes: 120
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: 3
+    steps:
+      - name: Verify Metal before building MLX
+        run: |
+          swift - <<'SWIFT'
+          import Foundation
+          import Metal
+          guard let device = MTLCreateSystemDefaultDevice() else {
+            print("::error::Metal is unavailable. GPU tests did not run.")
+            exit(1)
+          }
+          print("Metal device", device.name)
+          SWIFT
+          xcrun --find metal || xcodebuild -downloadComponent MetalToolchain
+
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install build dependencies
+        run: python -m pip install 'cmake>=3.25,<4' ninja
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{ matrix.ruby }}
+          bundler-cache: true
+
+      - name: Verify MLX can execute on the GPU
+        env:
+          MLX_DEFAULT_DEVICE: gpu
+        run: |
+          bundle exec ruby -e '
+            require "mlx"
+            m = MLX::Core
+            abort "MLX GPU unavailable" unless m.is_available(m.gpu) && m.default_device == m.gpu
+            p m.device_info(m.gpu)
+            abort "GPU check failed" unless m.arange(4, dtype: m.float32, stream: m.gpu).sum.item == 6
+          '
+
+      - name: Install the GPU reference packages
+        run: |
+          python -m pip install -r benchmark/requirements.txt
+          python -c 'import mlx.core as mx; assert mx.is_available(mx.gpu); print(mx.device_info(mx.gpu))'
+
+      - name: Run both example styles and compare to Python on Metal
+        env:
+          DEVICE: gpu
+          MLX_DEFAULT_DEVICE: gpu
+          DEVICES: gpu
+          PYTHON_BIN: python
+          SKIP_PYTHON_REQUIREMENTS: '1'
+        run: bundle exec rake test benchmark benchmark:no_dsl
+
+      - name: Collect benchmark logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-metal-macos-26-ruby-${{ matrix.ruby }}
+          path: |
+            tmp/benchmark/logs
+            tmp/benchmark/results

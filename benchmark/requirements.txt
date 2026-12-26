@@ -1,0 +1,11 @@
+mlx==0.33.0; sys_platform != "linux"
+mlx[cpu]==0.33.0; sys_platform == "linux"
+numpy
+transformers
+huggingface_hub
+tqdm
+sentencepiece
+protobuf
+Pillow
+tiktoken
+einops>=0.8.2

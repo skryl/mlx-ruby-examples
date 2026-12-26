@@ -5,6 +5,8 @@ require "securerandom"
 require "tmpdir"
 require "time"
 
+require_relative "../support/device"
+require_relative "../support/training_checkpoint"
 require_relative "dataset"
 require_relative "kwt"
 
@@ -111,7 +113,7 @@ module SpeechcommandsExample
         raise ArgumentError, "--arch must be one of #{ARCHES.join(', ')}"
       end
 
-      MLX::Core.set_default_device(MLX::Core.cpu) if options[:cpu]
+      ExampleDevice.apply!(options)
       MLX::Core.random_seed(options[:seed])
 
       model = build_model(options)
@@ -246,9 +248,7 @@ module SpeechcommandsExample
 
       model
     ensure
-      if created_temp_checkpoint && !best_ckpt.nil? && File.exist?(best_ckpt)
-        File.delete(best_ckpt)
-      end
+      TrainingCheckpoint.remove_temporary(best_ckpt) if created_temp_checkpoint && best_ckpt
     end
   end
 end
@@ -260,7 +260,6 @@ if $PROGRAM_NAME == __FILE__
     epochs: 100,
     lr: 1e-3,
     seed: 0,
-    cpu: false,
     synthetic: true,
     data_file: nil,
     num_classes: 35,
@@ -283,7 +282,7 @@ if $PROGRAM_NAME == __FILE__
     opts.on("--epochs N", Integer, "Number of epochs") { |v| options[:epochs] = v }
     opts.on("--lr N", Float, "Learning rate") { |v| options[:lr] = v }
     opts.on("--seed N", Integer, "Random seed") { |v| options[:seed] = v }
-    opts.on("--cpu", "Use CPU only") { options[:cpu] = true }
+    ExampleDevice.add_options(opts, options)
     opts.on("--synthetic", "Use synthetic MFSC-like data") { options[:synthetic] = true }
     opts.on("--real", "Use preprocessed real data from --data-file") { options[:synthetic] = false }
     opts.on("--data-file PATH", String, "NPZ file with split arrays: train_audio/train_label/...") { |v| options[:data_file] = v }

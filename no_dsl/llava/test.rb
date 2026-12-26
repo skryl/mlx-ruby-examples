@@ -30,11 +30,7 @@ if $PROGRAM_NAME == __FILE__
   end
   parser.parse!
 
-  benchmark_enabled = ENV["MLX_BENCHMARK"] == "1"
-  if benchmark_enabled
-    BenchmarkParity.prime_backend!
-    benchmark_started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-  end
+  benchmark_started_at = BenchmarkParity.start
 
   MLX::Core.random_seed(options[:seed])
 
@@ -69,7 +65,7 @@ if $PROGRAM_NAME == __FILE__
   )
 
   model = LlavaExample::LlavaModel.new(config)
-  BenchmarkDeterministic.reinitialize_module!(model) if benchmark_enabled
+  BenchmarkDeterministic.reinitialize_module!(model) if benchmark_started_at
 
   input_ids = MLX::Core.array([[1, 256, 256, 256, 256, 7, 8, 9]], MLX::Core.int32)
   pixel_values = MLX::Core.random_uniform([1, 3, 16, 16], 0.0, 1.0, MLX::Core.float32)
@@ -83,21 +79,13 @@ if $PROGRAM_NAME == __FILE__
     raise "LLaVA cache length mismatch: expected #{text_config.num_hidden_layers}, got #{cache.length}"
   end
 
-  if benchmark_enabled
-    if ENV["MLX_BENCHMARK_DRYRUN"] == "1"
-      exit 0
-    end
-    benchmark_parity_started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-    BenchmarkParity.validate!(
+  if benchmark_started_at
+    BenchmarkParity.report!(
+      benchmark_started_at,
       model_id: "llava",
       inputs: { input_ids: input_ids, pixel_values: pixel_values },
-      outputs: { logits: logits },
-      python_bin: ENV.fetch("PYTHON_BIN", "python3")
+      outputs: { logits: logits }
     )
-    benchmark_parity_elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - benchmark_parity_started_at
-    benchmark_elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - benchmark_started_at - benchmark_parity_elapsed
-    puts format("BENCHMARK_SECONDS=%.9f", benchmark_elapsed)
-    puts "Tests pass :)"
     exit 0
   end
 
@@ -167,6 +155,15 @@ if $PROGRAM_NAME == __FILE__
   unless step_cache.length == text_config.num_hidden_layers
     raise "Language-only step cache length mismatch"
   end
+
+  processor = Struct.new(:eos_token_id) do
+    def decode(tokens) = tokens
+  end.new(nil)
+  generated = LlavaExample.generate_text(
+    input_ids: input_ids, pixel_values: pixel_values, model: model,
+    processor: processor, max_tokens: 2, temperature: 0.0
+  )
+  raise "Generated tokens differ from cached decoding" unless generated == [next_token.item, second_token_cached.item]
 
   puts "Tests pass :)"
 end

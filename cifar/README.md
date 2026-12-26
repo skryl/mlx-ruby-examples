@@ -1,63 +1,25 @@
-# CIFAR ResNet (MLX Ruby + DSL)
+# CIFAR-10 ResNet
 
-Ruby/DSL port of `mlx-examples/cifar`.
-
-## Files
-
-- `resnet.rb`: CIFAR ResNet model definitions (`resnet20` ... `resnet1202`).
-- `dataset.rb`: CIFAR-10 batch iterator utility with augmentation, normalization, and optional Python data bridge.
-- `main.rb`: training script.
-- `test.rb`: local forward/training-step/data-iterator tests.
-
-## Setup
-
-Install optional Python dependencies used by the CIFAR-10 data bridge:
+Run the offline examples and train a small ResNet on synthetic images.
+Replace `--cpu` with `--gpu` to require an available GPU.
 
 ```bash
-pip install -r cifar/requirements.txt
+bundle exec ruby cifar/test.rb
+bundle exec ruby no_dsl/cifar/test.rb
+bundle exec ruby cifar/main.rb --cpu --synthetic --epochs 1 --batch-size 64 \
+  --train-samples 2048 --test-samples 512 --arch resnet20
 ```
 
-If these are not installed, you can still run synthetic-data training with `--synthetic`.
+## Train on CIFAR-10
 
-## Run
-
-Quick synthetic smoke run:
+Install the dataset dependencies in a virtual environment. The first run
+prepares `cifar10_train.npz` and `cifar10_test.npz` in `--data-root`.
 
 ```bash
-ruby cifar/main.rb \
-  --synthetic \
-  --epochs 1 \
-  --batch-size 64 \
-  --train-samples 2048 \
-  --test-samples 512 \
-  --arch resnet20
+python -m pip install -r cifar/requirements.txt
+bundle exec ruby cifar/main.rb --data-root cifar/data --epochs 30 --batch-size 256 --arch resnet20
 ```
 
-Using real CIFAR-10 with Python bridge/cache:
-
-```bash
-ruby cifar/main.rb \
-  --data-root cifar/data \
-  --epochs 30 \
-  --batch-size 256 \
-  --arch resnet20
-```
-
-The first run prepares `cifar10_train.npz` and `cifar10_test.npz` in `--data-root`.
-
-To run on CPU:
-
-```bash
-ruby cifar/main.rb --cpu --synthetic --epochs 1
-```
-
-## DSL Notes
-
-- Single-device training in `main.rb` now uses DSL trainer/split-plan orchestration.
-- Multi-process distributed training keeps the explicit loop to preserve gradient-allreduce behavior.
-
-## Test
-
-```bash
-ruby cifar/test.rb
-```
+See [resnet.rb](resnet.rb) for the available architectures. The top-level
+script uses the DSL trainer on a single device. Distributed training uses an
+explicit loop to aggregate gradients across processes.

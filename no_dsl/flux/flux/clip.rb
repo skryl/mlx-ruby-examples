@@ -1,8 +1,5 @@
 # frozen_string_literal: true
 
-dsl_lib = File.join(File.expand_path("../..", __dir__), "codex-dsl", "lib")
-$LOAD_PATH.unshift(dsl_lib) unless $LOAD_PATH.include?(dsl_lib)
-
 require "mlx"
 
 module FluxExample
@@ -92,8 +89,7 @@ module FluxExample
 
       self.token_embedding = MLX::NN::Embedding.new(config.vocab_size, config.model_dims)
       self.position_embedding = MLX::NN::Embedding.new(config.max_length, config.model_dims)
-      layer_count = [config.num_layers, 8].min
-      self.layers = Array.new(layer_count) do
+      self.layers = Array.new(config.num_layers) do
         CLIPEncoderLayer.new(config.model_dims, config.num_heads, config.hidden_act)
       end
       self.final_layer_norm = MLX::NN::LayerNorm.new(config.model_dims)
@@ -116,7 +112,7 @@ module FluxExample
     end
 
     def call(x)
-      b, n = x.shape
+      n = x.shape[1]
       eos_tokens = MLX::Core.argmax(x, -1)
 
       h = token_embedding.call(x)
