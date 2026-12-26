@@ -19,6 +19,9 @@ if $PROGRAM_NAME == __FILE__
   parser = OptionParser.new do |opts|
     opts.banner = "Usage: ruby musicgen/generate.rb [options]"
     opts.on("--model NAME", String, "Local model path or HF repo") { |v| options[:model] = v }
+    opts.on("--text-model NAME", String, "Local or Hub T5 model") { |v| options[:text_model] = v }
+    opts.on("--text-weights FILE", String, "Converted T5 weights") { |v| options[:text_weights] = v }
+    opts.on("--audio-model DIR", String, "Local or Hub MLX EnCodec model") { |v| options[:audio_model] = v }
     opts.on("--text TEXT", String, "Conditioning prompt") { |v| options[:text] = v }
     opts.on("--output-path FILE", String, "Output wav path") { |v| options[:output_path] = v }
     opts.on("--max-steps N", Integer, "Number of autoregressive decoding steps") { |v| options[:max_steps] = v }
@@ -28,7 +31,7 @@ if $PROGRAM_NAME == __FILE__
   end
   parser.parse!
 
-  model = MusicGenExample::MusicGen.from_pretrained(options[:model])
+  model = MusicGenExample::MusicGen.from_pretrained(options[:model], **options.slice(:text_model, :text_weights, :audio_model))
   audio = model.generate(
     options[:text],
     max_steps: options[:max_steps],

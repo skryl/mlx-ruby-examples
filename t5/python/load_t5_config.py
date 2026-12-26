@@ -18,4 +18,7 @@ keys = [
     "vocab_size",
     "decoder_start_token_id",
 ]
-print(json.dumps({k: getattr(cfg, k) for k in keys}))
+config = {k: getattr(cfg, k) for k in keys}
+config["dense_act_fn"] = getattr(cfg, "dense_act_fn", None)
+config["scale_decoder_outputs"] = getattr(cfg, "scale_decoder_outputs", cfg.tie_word_embeddings)
+print(json.dumps(config))

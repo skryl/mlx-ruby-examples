@@ -4,11 +4,12 @@ require "json"
 require "open3"
 require "pathname"
 
-
 require "mlx"
 require "mlx/dsl"
 
 require_relative "encodec"
+require_relative "t5"
+require_relative "pretrained"
 
 module MusicGenExample
   SNAPSHOT_SCRIPT = Pathname.new(__dir__).join("python", "snapshot_download.py").to_s
@@ -23,7 +24,7 @@ module MusicGenExample
     field :max_length, Integer, default: 32
 
     def self.from_hash(raw)
-      super
+      super(raw.transform_keys(&:to_sym).slice(*config_schema_fields.keys))
     end
   end
 
@@ -35,7 +36,7 @@ module MusicGenExample
     field :sampling_rate, Integer, default: 32_000
 
     def self.from_hash(raw)
-      super
+      super(raw.transform_keys(&:to_sym).slice(*config_schema_fields.keys))
     end
   end
 
@@ -105,17 +106,22 @@ module MusicGenExample
   class TextConditioner < MLX::NN::Module
     attr_reader :tokenizer
 
-    def initialize(_t5_name, input_dim, output_dim, vocab_size: 2048, max_length: 32)
+    def initialize(_t5_name, input_dim, output_dim, vocab_size: 2048, max_length: 32, text_encoder: nil)
       super()
-      @tokenizer = TextTokenizer.new(vocab_size: vocab_size, max_length: max_length)
-      self.token_embedding = MLX::NN::Embedding.new(vocab_size, input_dim)
+      if text_encoder
+        @t5, @tokenizer = text_encoder
+      else
+        # Keep the reduced, offline model usable without external weights.
+        @tokenizer = TextTokenizer.new(vocab_size: vocab_size, max_length: max_length)
+        self.token_embedding = MLX::NN::Embedding.new(vocab_size, input_dim)
+      end
       self.output_proj = MLX::NN::Linear.new(input_dim, output_dim)
     end
 
     def call(text)
-      x = tokenizer.encode(text)
-      x = token_embedding.call(x)
-      output_proj.call(x)
+      ids = tokenizer.encode(text)
+      features = @t5 ? @t5.encode(MLX::Core.array([ids], MLX::Core.int32)) : token_embedding.call(ids)
+      output_proj.call(features)
     end
   end
 
@@ -236,17 +242,20 @@ module MusicGenExample
   end
 
   def self.top_k_sampling(logits, top_k, temperature, axis: -1)
-    dim = logits.shape[axis]
-    return MLX::Core.expand_dims(MLX::Core.argmax(logits, axis), axis) if top_k <= 0 || top_k >= dim
+    raise ArgumentError, "temperature must be nonnegative" if temperature.negative?
+    return MLX::Core.expand_dims(MLX::Core.argmax(logits, axis), axis) if temperature.zero? || top_k == 1
 
-    sorted_indices = MLX::Core.argsort(logits, axis)
+    dim = logits.shape[axis]
+    scaled = logits.astype(MLX::Core.float32) / temperature
+    if top_k <= 0 || top_k >= dim
+      return MLX::Core.expand_dims(MLX::Core.categorical(scaled, axis), axis)
+    end
+
+    sorted_indices = MLX::Core.argsort(scaled, axis)
     keep = MLX::Core.arange(dim - top_k, dim, 1, MLX::Core.int32)
     top_indices = MLX::Core.take(sorted_indices, keep, axis)
-    top_logits = MLX::Core.take_along_axis(logits, top_indices, axis)
-
-    # Keep deterministic default behavior for reproducible tests.
-    scaled = temperature.positive? ? MLX::Core.multiply(top_logits, 1.0 / temperature.to_f) : top_logits
-    selected = MLX::Core.argmax(scaled, axis)
+    top_logits = MLX::Core.take_along_axis(scaled, top_indices, axis)
+    selected = MLX::Core.categorical(top_logits, axis)
     MLX::Core.take_along_axis(top_indices, MLX::Core.expand_dims(selected, axis), axis)
   end
 
@@ -262,14 +271,17 @@ module MusicGenExample
   end
 
   class MusicGen < MLX::NN::Module
-    attr_reader :num_codebooks,
+    extend Pretrained
+
+    attr_reader :audio_decoder,
+                :num_codebooks,
                 :codebook_size,
                 :bos_token_id,
                 :hidden_size,
                 :num_attention_heads,
                 :sampling_rate
 
-    def initialize(config, audio_decoder: nil)
+    def initialize(config, audio_decoder: nil, text_encoder: nil)
       super()
       @config = config.is_a?(MusicGenConfig) ? config : MusicGenConfig.from_hash(config)
 
@@ -285,7 +297,8 @@ module MusicGenExample
         @config.text_encoder.d_model,
         @hidden_size,
         vocab_size: @config.text_encoder.vocab_size,
-        max_length: @config.text_encoder.max_length
+        max_length: @config.text_encoder.max_length,
+        text_encoder: text_encoder
       )
 
       self.emb = Array.new(@num_codebooks) { MLX::NN::Embedding.new(@codebook_size + 1, @hidden_size) }
@@ -293,7 +306,7 @@ module MusicGenExample
       self.out_norm = MLX::NN::LayerNorm.new(@hidden_size, eps: 1e-5)
       self.linears = Array.new(@num_codebooks) { MLX::NN::Linear.new(@hidden_size, @codebook_size, bias: false) }
 
-      self.audio_decoder = if audio_decoder.nil?
+      @audio_decoder = if audio_decoder.nil?
                              enc_cfg = EncodecExample::EncodecConfig.new(
                                audio_channels: 1,
                                num_filters: 16,
@@ -353,7 +366,11 @@ module MusicGenExample
       current = MLX::Core.full([1, 1, num_codebooks], bos_token_id, MLX::Core.int32)
       generated = []
 
-      max_steps.times do
+      frames = max_steps - num_codebooks + 1
+      raise ArgumentError, "max_steps must cover all codebooks" unless frames.positive?
+
+      codebooks = MLX::Core.arange(0, num_codebooks, 1, MLX::Core.int32)
+      max_steps.times do |step|
         audio_input = MLX::Core.concatenate([current, current], 0)
         logits = call(audio_input, conditioning, cache: cache)
 
@@ -367,18 +384,19 @@ module MusicGenExample
         token = MusicGenExample.top_k_sampling(guided, top_k, temp, axis: -2)
         token = MLX::Core.squeeze(token, -2).astype(MLX::Core.int32)
 
-        generated << token
-        current = token
+        # Codebook k starts k steps after the first one.
+        active = MLX::Core.logical_and(MLX::Core.less_equal(codebooks, step), MLX::Core.greater(codebooks, step - frames))
+        current = MLX::Core.where(active, token, bos_token_id)
+        generated << current
         MLX::Core.eval(current)
       end
 
-      if generated.empty?
-        codes = MLX::Core.full([1, num_codebooks, 1], bos_token_id, MLX::Core.int32)
-      else
-        seq = MLX::Core.concatenate(generated, 1) # [1, T, K]
-        codes = MLX::Core.transpose(seq, [0, 2, 1]) # [1, K, T]
+      sequence = MLX::Core.concatenate(generated, 1)
+      aligned = Array.new(num_codebooks) do |index|
+        shifted = MLX::Core.slice(sequence, [0, index, index], [1, index + frames, index + 1])
+        MLX::Core.squeeze(shifted, 2)
       end
-
+      codes = MLX::Core.stack(aligned, 1)
       audio = audio_decoder.decode(codes, [nil])
       MLX::Core.squeeze(audio, 0)
     end
@@ -409,36 +427,6 @@ module MusicGenExample
         rename "cross_attention" => "cross_attn"
         rename "condition_provider.conditioners.description" => "text_conditioner"
       end
-    end
-
-    def self.from_pretrained(path_or_repo, python_bin: ENV.fetch("PYTHON_BIN", "python3"))
-      path = Pathname.new(path_or_repo.to_s)
-      path = MusicGenExample.snapshot_download(path_or_repo.to_s, python_bin: python_bin) unless path.exist?
-
-      config_path = path.join("config.json")
-      raise Errno::ENOENT, "Could not find #{config_path}" unless config_path.exist?
-
-      config = MusicGenConfig.from_hash(JSON.parse(File.binread(config_path)))
-      model = MusicGen.new(config)
-
-      npz_path = path.join("state_dict.npz")
-      unless npz_path.exist?
-        bin_path = path.join("state_dict.bin")
-        if bin_path.exist?
-          npz_path = MusicGenExample.extract_state_dict(bin_path, npz_path, python_bin: python_bin)
-        end
-      end
-
-      if npz_path.exist?
-        weights = MLX::Core.load(npz_path.to_s).to_a.each_with_object({}) { |(k, v), out| out[k.to_s] = v }
-        begin
-          model.load_weights(sanitize(weights).to_a, strict: false)
-        rescue StandardError
-          # Best effort for lightweight port.
-        end
-      end
-
-      model
     end
   end
 

@@ -22,7 +22,7 @@ def main() -> int:
 
     payload = torch.load(src, map_location="cpu", weights_only=True)
     state = payload.get("best_state", payload)
-    arrays = {k: v.detach().cpu().numpy() for k, v in state.items()}
+    arrays = {k: v.detach().float().cpu().numpy() for k, v in state.items()}
 
     out.parent.mkdir(parents=True, exist_ok=True)
     np.savez(out, **arrays)

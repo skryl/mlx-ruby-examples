@@ -25,7 +25,10 @@ pip install -r t5/requirements.txt
 ruby t5/convert.rb --model t5-small --dtype float32
 ```
 
-This writes `t5-small.npz` by default.
+This writes `t5-small.npz` by default. Use `--output PATH` to select another
+file and supply `--weights-path PATH` to the inference command. A local
+Transformers model directory also works as `--model`. The loader honors the
+activation function and decoder scaling specified in the saved config.
 
 ## Run
 

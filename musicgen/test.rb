@@ -65,6 +65,15 @@ if $PROGRAM_NAME == __FILE__
     exit 0
   end
 
+  combined = MLX::Core.arange(0, 12, 1, MLX::Core.float32).reshape([6, 2])
+  converted = MusicGenExample::MusicGen.sanitize(
+    "transformer.layers.0.cross_attention.in_proj_weight" => combined,
+    "condition_provider.conditioners.description.output_proj.weight" => combined
+  )
+  raise "T5 projection mapping failed" unless converted.key?("text_conditioner.output_proj.weight")
+  pieces = %w[q k v].map { |name| converted.fetch("layers.0.cross_attn.#{name}_proj.weight") }
+  raise "QKV projection mapping failed" unless MLX::Core.array_equal(MLX::Core.concatenate(pieces, 0), combined)
+
   head_dim = config.decoder.hidden_size / config.decoder.num_attention_heads
   cache = Array.new(config.decoder.num_hidden_layers) { MusicGenExample::KVCache.new(head_dim, config.decoder.num_attention_heads) }
   step0 = MLX::Core.slice(audio_tokens, [0, 0, 0], [1, 1, config.decoder.num_codebooks])
@@ -76,6 +85,8 @@ if $PROGRAM_NAME == __FILE__
   sampled = MusicGenExample.top_k_sampling(logits, 8, 1.0, axis: -2)
   MLX::Core.eval(sampled)
   raise "Sampled token shape mismatch" unless sampled.shape == [1, 3, 1, config.decoder.num_codebooks]
+  greedy = MusicGenExample.top_k_sampling(logits, 8, 0.0, axis: -2)
+  raise "Greedy sampling failed" unless MLX::Core.array_equal(MLX::Core.squeeze(greedy, -2), MLX::Core.argmax(logits, -2))
 
   pos_emb = MusicGenExample.create_sin_embedding(5, config.decoder.hidden_size)
   MLX::Core.eval(pos_emb)

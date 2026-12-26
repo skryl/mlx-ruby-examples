@@ -24,6 +24,8 @@ module T5Example
     field :relative_attention_max_distance, Integer, required: true
     field :feed_forward_proj, String, required: true
     field :tie_word_embeddings, [TrueClass, FalseClass], required: true
+    field :scale_decoder_outputs, [TrueClass, FalseClass], default: ->(cfg) { cfg.tie_word_embeddings }
+    field :dense_act_fn, [String, NilClass], default: nil
     field :vocab_size, Integer, required: true
     field :decoder_start_token_id, Integer, required: true
   end
@@ -229,9 +231,12 @@ module T5Example
       self.wo = MLX::NN::Linear.new(mlp_dims, config.d_model, bias: false)
 
       activation = config.feed_forward_proj.sub(/\Agated-/, "")
+      activation = config.dense_act_fn if config.respond_to?(:dense_act_fn) && config.dense_act_fn
       @act = case activation
       when "relu"
         ->(x) { MLX::NN.relu(x) }
+      when "gelu_new"
+        ->(x) { MLX::NN.gelu_approx(x) }
       when "gelu"
         ->(x) { MLX::NN.gelu(x) }
       when "silu"
@@ -375,6 +380,7 @@ module T5Example
       self.encoder = TransformerEncoder.new(config)
       self.decoder = TransformerDecoder.new(config)
       @tie_word_embeddings = config.tie_word_embeddings
+      @scale_decoder_outputs = config.scale_decoder_outputs
       self.lm_head = OutputHead.new(config) unless @tie_word_embeddings
       @model_dim = config.d_model
       reset_cache
@@ -387,12 +393,8 @@ module T5Example
     def decode(inputs, memory, cache: nil)
       inputs = wte.call(inputs)
       y, next_cache = decoder.call(inputs, memory, cache: cache)
-      logits = if !tie_word_embeddings
-        lm_head.call(y)
-      else
-        y = MLX::Core.multiply(y, @model_dim**-0.5)
-        MLX::Core.matmul(y, wte.weight.T)
-      end
+      y = MLX::Core.multiply(y, @model_dim**-0.5) if @scale_decoder_outputs
+      logits = tie_word_embeddings ? wte.as_linear(y) : lm_head.call(y)
       [logits, next_cache]
     end
 
