@@ -94,7 +94,6 @@ if $PROGRAM_NAME == __FILE__
     epochs: 1,
     lr: 1e-3,
     seed: options[:seed],
-    cpu: true,
     synthetic: true,
     data_file: nil,
     num_classes: 12,

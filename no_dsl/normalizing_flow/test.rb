@@ -86,7 +86,6 @@ if $PROGRAM_NAME == __FILE__
       n_layers: 2,
       learning_rate: 1e-3,
       noise: 0.06,
-      cpu: true,
       seed: options[:seed],
       n_samples: 128,
       n_plot_samples: 64,

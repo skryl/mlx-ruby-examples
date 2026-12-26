@@ -3,6 +3,7 @@
 require "optparse"
 require "time"
 
+require_relative "../support/device"
 require File.expand_path("dataset", File.dirname(__FILE__))
 require File.expand_path("resnet", File.dirname(__FILE__))
 
@@ -132,7 +133,7 @@ module CifarExample
         opts.on("--epochs N", Integer, "Number of epochs") { |v| options[:epochs] = v }
         opts.on("--lr N", Float, "Learning rate") { |v| options[:lr] = v }
         opts.on("--seed N", Integer, "Random seed") { |v| options[:seed] = v }
-        opts.on("--cpu", "Use CPU only") { options[:cpu] = true }
+        ExampleDevice.add_options(opts, options)
         opts.on("--data-root PATH", String, "Directory for CIFAR cache files") { |v| options[:data_root] = v }
         opts.on("--python-bin BIN", String, "Python binary for dataset bridge") { |v| options[:python_bin] = v }
         opts.on("--synthetic", "Use synthetic CIFAR-like data") { options[:synthetic] = true }
@@ -146,7 +147,7 @@ module CifarExample
         raise ArgumentError, "--arch must be one of #{ARCHES.join(', ')}"
       end
 
-      MLX::Core.set_default_device(MLX::Core.cpu) if options[:cpu]
+      ExampleDevice.apply!(options)
       MLX::Core.random_seed(options[:seed])
 
       world = MLX::Core.init
@@ -255,7 +256,6 @@ if $PROGRAM_NAME == __FILE__
     epochs: 30,
     lr: 1e-3,
     seed: 0,
-    cpu: false,
     data_root: nil,
     python_bin: ENV.fetch("PYTHON_BIN", "python3"),
     synthetic: false,

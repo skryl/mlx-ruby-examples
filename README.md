@@ -44,6 +44,8 @@ select the locked gem. Set `CMAKE_BUILD_PARALLEL_LEVEL=2` during installation
 to limit the compiler's memory use. CPU is the default. To use an available
 GPU, set `MLX_DEFAULT_DEVICE=gpu`. On supported Linux hosts, CUDA also requires
 a CUDA toolkit and `MLX_BUILD_CUDA=ON` during the native build.
+Training scripts also accept `--cpu` and `--gpu`. An explicit `--gpu` request
+fails when no GPU is available.
 
 ## Explore the models
 

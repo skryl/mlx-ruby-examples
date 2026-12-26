@@ -3,6 +3,7 @@
 require "optparse"
 require "time"
 
+require_relative "../../support/device"
 require_relative "datasets"
 require_relative "gcn"
 
@@ -46,7 +47,7 @@ module GcnExample
     end
 
     def run(options)
-      MLX::Core.set_default_device(MLX::Core.cpu) if options[:cpu]
+      ExampleDevice.apply!(options)
       MLX::Core.random_seed(options[:seed])
 
       x, y, adj = Datasets.load_data(
@@ -136,7 +137,6 @@ if $PROGRAM_NAME == __FILE__
     weight_decay: 0.0,
     patience: 20,
     epochs: 100,
-    cpu: false,
     seed: 0,
     synthetic: true,
     synthetic_nodes: 512,
@@ -159,7 +159,7 @@ if $PROGRAM_NAME == __FILE__
     opts.on("--patience N", Integer, "Early stopping patience") { |v| options[:patience] = v }
     opts.on("--epochs N", Integer, "Training epochs") { |v| options[:epochs] = v }
     opts.on("--seed N", Integer, "PRNG seed") { |v| options[:seed] = v }
-    opts.on("--cpu", "Use CPU device") { options[:cpu] = true }
+    ExampleDevice.add_options(opts, options)
     opts.on("--synthetic", "Use synthetic graph data") { options[:synthetic] = true }
     opts.on("--real", "Use real Cora dataset") { options[:synthetic] = false }
     opts.on("--synthetic-nodes N", Integer, "Synthetic graph node count") { |v| options[:synthetic_nodes] = v }

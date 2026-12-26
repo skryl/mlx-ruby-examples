@@ -1,5 +1,5 @@
 # frozen_string_literal: true
 
-require "mlx"
+require_relative "../../support/device"
 
-MLX::Core.set_default_device(MLX::Core.gpu)
+ExampleDevice.apply!(gpu: true)

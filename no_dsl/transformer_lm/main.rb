@@ -3,6 +3,7 @@
 require "optparse"
 require "time"
 
+require_relative "../../support/device"
 require_relative "datasets"
 
 module TransformerLmExample
@@ -104,6 +105,8 @@ module TransformerLmExample
     end
 
     def run(options)
+      ExampleDevice.apply!(options)
+      MLX::Core.random_seed(options[:seed])
       if options[:synthetic]
         vocab, train, valid, test = synthetic_dataset(
           total_tokens: options[:synthetic_tokens],
@@ -210,7 +213,6 @@ end
 
 if $PROGRAM_NAME == __FILE__
   options = {
-    gpu: false,
     seed: 42,
     dataset: "ptb",
     context_size: 1024,
@@ -234,7 +236,7 @@ if $PROGRAM_NAME == __FILE__
 
   parser = OptionParser.new do |opts|
     opts.banner = "Usage: ruby transformer_lm/main.rb [options]"
-    opts.on("--gpu", "Use Metal back-end") { options[:gpu] = true }
+    ExampleDevice.add_options(opts, options)
     opts.on("--seed N", Integer, "Seed for RNG") { |v| options[:seed] = v }
     opts.on("--dataset NAME", String, "Dataset: #{TransformerLmExample::Train::DATASETS.join(', ')}") { |v| options[:dataset] = v }
     opts.on("--context-size N", Integer, "Context size in tokens") { |v| options[:context_size] = v }
@@ -257,7 +259,5 @@ if $PROGRAM_NAME == __FILE__
   end
   parser.parse!
 
-  MLX::Core.random_seed(options[:seed])
-  MLX::Core.set_default_device(MLX::Core.cpu) unless options[:gpu]
   TransformerLmExample::Train.run(options)
 end

@@ -92,7 +92,6 @@ if $PROGRAM_NAME == __FILE__
     weight_decay: 0.0,
     patience: 3,
     epochs: 2,
-    cpu: true,
     seed: options[:seed],
     synthetic: true,
     synthetic_nodes: 128,

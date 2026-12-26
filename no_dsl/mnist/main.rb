@@ -3,6 +3,7 @@
 require "optparse"
 require "time"
 
+require_relative "../../support/device"
 require_relative "mnist"
 
 module MnistExample
@@ -75,7 +76,7 @@ module MnistExample
         raise ArgumentError, "--dataset must be one of #{DATASETS.join(', ')}"
       end
 
-      MLX::Core.set_default_device(MLX::Core.cpu) if options[:cpu]
+      ExampleDevice.apply!(options)
       MLX::Core.random_seed(options[:seed])
       rng = Random.new(options[:seed])
 
@@ -128,7 +129,6 @@ end
 
 if $PROGRAM_NAME == __FILE__
   options = {
-    cpu: true,
     dataset: "mnist",
     num_layers: 2,
     hidden_dim: 32,
@@ -145,8 +145,7 @@ if $PROGRAM_NAME == __FILE__
 
   parser = OptionParser.new do |opts|
     opts.banner = "Usage: ruby mnist/main.rb [options]"
-    opts.on("--gpu", "Use Metal back-end") { options[:cpu] = false }
-    opts.on("--cpu", "Force CPU") { options[:cpu] = true }
+    ExampleDevice.add_options(opts, options)
     opts.on("--dataset NAME", String, "Dataset: #{MnistExample::Train::DATASETS.join(', ')}") { |v| options[:dataset] = v }
     opts.on("--num-layers N", Integer, "Number of hidden layers") { |v| options[:num_layers] = v }
     opts.on("--hidden-dim N", Integer, "Hidden dimension") { |v| options[:hidden_dim] = v }
