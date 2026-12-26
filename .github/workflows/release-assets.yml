@@ -1,0 +1,36 @@
+name: Stage v0.33.0 release files
+on:
+  push:
+    branches: ['release/v0.33.0']
+    paths: ['.github/workflows/release-assets.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  upload:
+    if: github.repository == 'skryl/mlx-ruby-examples'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: 'ce94ea85bf1255f8731dd62535c5b279bde9c19b'
+          persist-credentials: false
+      - name: Verify the merged revision
+        run: |
+          test "$(git rev-parse HEAD)" = "ce94ea85bf1255f8731dd62535c5b279bde9c19b"
+          mkdir -p dist
+      - name: Archive the merged source
+        run: |
+          git -c tar.umask=0022 archive --format=tar.gz --prefix=mlx-ruby-examples-0.33.0/ ce94ea85bf1255f8731dd62535c5b279bde9c19b > dist/mlx-ruby-examples-0.33.0.tar.gz
+          gzip -dc dist/*.tar.gz > "$RUNNER_TEMP/source.tar"
+          test "$(git get-tar-commit-id < "$RUNNER_TEMP/source.tar")" = "ce94ea85bf1255f8731dd62535c5b279bde9c19b"
+      - name: Attach the files and checksums to the draft
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eo pipefail
+          test "$(gh api repos/skryl/mlx-ruby-examples/releases/498991330 --jq '[.tag_name,.target_commitish,.draft]|join(" ")')" = "v0.33.0 ce94ea85bf1255f8731dd62535c5b279bde9c19b true"
+          sha256sum mlx-ruby-examples-0.33.0.tar.gz | tee SHA256SUMS
+          gh release upload v0.33.0 -R skryl/mlx-ruby-examples mlx-ruby-examples-0.33.0.tar.gz SHA256SUMS
