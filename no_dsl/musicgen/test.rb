@@ -16,11 +16,7 @@ if $PROGRAM_NAME == __FILE__
   end
   parser.parse!
 
-  benchmark_enabled = ENV["MLX_BENCHMARK"] == "1"
-  if benchmark_enabled
-    BenchmarkParity.prime_backend!
-    benchmark_started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-  end
+  benchmark_started_at = BenchmarkParity.start
 
   MLX::Core.random_seed(options[:seed])
 
@@ -61,6 +57,16 @@ if $PROGRAM_NAME == __FILE__
     raise "Forward shape mismatch: expected #{expected_shape.inspect}, got #{logits.shape.inspect}"
   end
 
+  if benchmark_started_at
+    BenchmarkParity.report!(
+      benchmark_started_at,
+      model_id: "musicgen",
+      inputs: { audio_tokens: audio_tokens, conditioning: conditioning },
+      outputs: { logits: logits }
+    )
+    exit 0
+  end
+
   head_dim = config.decoder.hidden_size / config.decoder.num_attention_heads
   cache = Array.new(config.decoder.num_hidden_layers) { MusicGenExample::KVCache.new(head_dim, config.decoder.num_attention_heads) }
   step0 = MLX::Core.slice(audio_tokens, [0, 0, 0], [1, 1, config.decoder.num_codebooks])
@@ -90,22 +96,6 @@ if $PROGRAM_NAME == __FILE__
 
     header = File.binread(path, 12)
     raise "Invalid wave header" unless header.start_with?("RIFF") && header[8, 4] == "WAVE"
-  end
-
-  if benchmark_enabled
-    if ENV["MLX_BENCHMARK_DRYRUN"] == "1"
-      exit 0
-    end
-    benchmark_parity_started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-    BenchmarkParity.validate!(
-      model_id: "musicgen",
-      inputs: { audio_tokens: audio_tokens, conditioning: conditioning },
-      outputs: { logits: logits },
-      python_bin: ENV.fetch("PYTHON_BIN", "python3")
-    )
-    benchmark_parity_elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - benchmark_parity_started_at
-    benchmark_elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - benchmark_started_at - benchmark_parity_elapsed
-    puts format("BENCHMARK_SECONDS=%.9f", benchmark_elapsed)
   end
 
   puts "Tests pass :)"

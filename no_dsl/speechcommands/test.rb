@@ -13,11 +13,7 @@ if $PROGRAM_NAME == __FILE__
   end
   parser.parse!
 
-  benchmark_enabled = ENV["MLX_BENCHMARK"] == "1"
-  if benchmark_enabled
-    BenchmarkParity.prime_backend!
-    benchmark_started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-  end
+  benchmark_started_at = BenchmarkParity.start
 
   MLX::Core.random_seed(options[:seed])
 
@@ -48,27 +44,19 @@ if $PROGRAM_NAME == __FILE__
     mlp_dim: 64,
     emb_dropout: 0.0
   )
-  BenchmarkDeterministic.reinitialize_module!(model) if benchmark_enabled
+  BenchmarkDeterministic.reinitialize_module!(model) if benchmark_started_at
   x = MLX::Core.normal([4, 98, 40, 1])
   y = model.call(x)
   MLX::Core.eval(y)
   raise "Forward shape mismatch (4D input): #{y.shape.inspect}" unless y.shape == [4, 12]
 
-  if benchmark_enabled
-    if ENV["MLX_BENCHMARK_DRYRUN"] == "1"
-      exit 0
-    end
-    benchmark_parity_started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-    BenchmarkParity.validate!(
+  if benchmark_started_at
+    BenchmarkParity.report!(
+      benchmark_started_at,
       model_id: "speechcommands",
       inputs: { x: x },
-      outputs: { y: y },
-      python_bin: ENV.fetch("PYTHON_BIN", "python3")
+      outputs: { y: y }
     )
-    benchmark_parity_elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - benchmark_parity_started_at
-    benchmark_elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - benchmark_started_at - benchmark_parity_elapsed
-    puts format("BENCHMARK_SECONDS=%.9f", benchmark_elapsed)
-    puts "Tests pass :)"
     exit 0
   end
 

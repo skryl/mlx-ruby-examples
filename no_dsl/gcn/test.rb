@@ -13,11 +13,7 @@ if $PROGRAM_NAME == __FILE__
   end
   parser.parse!
 
-  benchmark_enabled = ENV["MLX_BENCHMARK"] == "1"
-  if benchmark_enabled
-    BenchmarkParity.prime_backend!
-    benchmark_started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-  end
+  benchmark_started_at = BenchmarkParity.start
 
   MLX::Core.random_seed(options[:seed])
 
@@ -43,30 +39,22 @@ if $PROGRAM_NAME == __FILE__
     h_dim: 16,
     out_dim: 7,
     nb_layers: 2,
-    dropout: benchmark_enabled ? 0.0 : 0.2,
+    dropout: benchmark_started_at ? 0.0 : 0.2,
     bias: true
   )
-  BenchmarkDeterministic.reinitialize_module!(model) if benchmark_enabled
+  BenchmarkDeterministic.reinitialize_module!(model) if benchmark_started_at
 
   logits = model.call(x, adj)
   MLX::Core.eval(logits)
   raise "Forward shape mismatch: #{logits.shape.inspect}" unless logits.shape == [128, 7]
 
-  if benchmark_enabled
-    if ENV["MLX_BENCHMARK_DRYRUN"] == "1"
-      exit 0
-    end
-    benchmark_parity_started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-    BenchmarkParity.validate!(
+  if benchmark_started_at
+    BenchmarkParity.report!(
+      benchmark_started_at,
       model_id: "gcn",
       inputs: { x: x, adj: adj },
-      outputs: { logits: logits },
-      python_bin: ENV.fetch("PYTHON_BIN", "python3")
+      outputs: { logits: logits }
     )
-    benchmark_parity_elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - benchmark_parity_started_at
-    benchmark_elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - benchmark_started_at - benchmark_parity_elapsed
-    puts format("BENCHMARK_SECONDS=%.9f", benchmark_elapsed)
-    puts "Tests pass :)"
     exit 0
   end
 

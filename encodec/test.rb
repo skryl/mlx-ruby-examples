@@ -14,14 +14,10 @@ if $PROGRAM_NAME == __FILE__
     opts.on("--seed N", Integer, "PRNG seed") { |v| options[:seed] = v }
   end
   parser.parse!
-  benchmark_enabled = ENV["MLX_BENCHMARK"] == "1"
+  benchmark_started_at = BenchmarkParity.start
   benchmark_device = BenchmarkParity.normalized_device(ENV["MLX_BENCHMARK_DEVICE"])
   # The Python EnCodec LSTM uses a custom Metal kernel.
-  benchmark_num_lstm_layers = benchmark_enabled && (benchmark_device == "cpu" || !MLX::Core::Metal.is_available) ? 0 : 1
-  if benchmark_enabled
-    BenchmarkParity.prime_backend!
-    benchmark_started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-  end
+  benchmark_num_lstm_layers = benchmark_started_at && (benchmark_device == "cpu" || !MLX::Core::Metal.is_available) ? 0 : 1
 
   MLX::Core.random_seed(options[:seed])
 
@@ -55,21 +51,13 @@ if $PROGRAM_NAME == __FILE__
   raise "Encoded frame axis must be positive" unless codes.shape[3] > 0
   raise "Expected scales for each frame" unless scales.length == 1
 
-  if benchmark_enabled
-    if ENV["MLX_BENCHMARK_DRYRUN"] == "1"
-      exit 0
-    end
-    benchmark_parity_started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-    BenchmarkParity.validate!(
+  if benchmark_started_at
+    BenchmarkParity.report!(
+      benchmark_started_at,
       model_id: "encodec",
       inputs: { audio: audio, mask: mask },
-      outputs: { codes: codes, scales: scales },
-      python_bin: ENV.fetch("PYTHON_BIN", "python3")
+      outputs: { codes: codes, scales: scales }
     )
-    benchmark_parity_elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - benchmark_parity_started_at
-    benchmark_elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - benchmark_started_at - benchmark_parity_elapsed
-    puts format("BENCHMARK_SECONDS=%.9f", benchmark_elapsed)
-    puts "Tests pass :)"
     exit 0
   end
 

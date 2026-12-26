@@ -13,11 +13,7 @@ if $PROGRAM_NAME == __FILE__
     opts.on("--seed N", Integer, "PRNG seed") { |v| options[:seed] = v }
   end
   parser.parse!
-  benchmark_enabled = ENV["MLX_BENCHMARK"] == "1"
-  if benchmark_enabled
-    BenchmarkParity.prime_backend!
-    benchmark_started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-  end
+  benchmark_started_at = BenchmarkParity.start
 
   MLX::Core.random_seed(options[:seed])
 
@@ -29,7 +25,7 @@ if $PROGRAM_NAME == __FILE__
     num_heads: 4,
     prompt_embed_dim: 64
   )
-  BenchmarkDeterministic.reinitialize_module!(model) if benchmark_enabled
+  BenchmarkDeterministic.reinitialize_module!(model) if benchmark_started_at
 
   image = MLX::Core.random_uniform([64, 64, 3], 0.0, 255.0, MLX::Core.float32)
   point_coords = MLX::Core.array([[[20.0, 22.0]]], MLX::Core.float32)
@@ -58,21 +54,13 @@ if $PROGRAM_NAME == __FILE__
   end
   raise "Unexpected IoU shape #{iou.shape.inspect}" unless iou.shape == [1, 3]
 
-  if benchmark_enabled
-    if ENV["MLX_BENCHMARK_DRYRUN"] == "1"
-      exit 0
-    end
-    benchmark_parity_started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-    BenchmarkParity.validate!(
+  if benchmark_started_at
+    BenchmarkParity.report!(
+      benchmark_started_at,
       model_id: "segment_anything",
       inputs: { image: image, point_coords: point_coords, point_labels: point_labels },
-      outputs: { iou: iou },
-      python_bin: ENV.fetch("PYTHON_BIN", "python3")
+      outputs: { iou: iou }
     )
-    benchmark_parity_elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - benchmark_parity_started_at
-    benchmark_elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - benchmark_started_at - benchmark_parity_elapsed
-    puts format("BENCHMARK_SECONDS=%.9f", benchmark_elapsed)
-    puts "Tests pass :)"
     exit 0
   end
 

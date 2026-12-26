@@ -19,6 +19,24 @@ module BenchmarkParity
 
   module_function
 
+  def start
+    return unless ENV["MLX_BENCHMARK"] == "1"
+
+    prime_backend!
+    Process.clock_gettime(Process::CLOCK_MONOTONIC)
+  end
+
+  # Stop the timer immediately after the measured forward pass. Validation
+  # serializes the arrays and calls Python, so it belongs outside the timing.
+  def report!(started_at, model_id:, inputs:, outputs:)
+    return if ENV["MLX_BENCHMARK_DRYRUN"] == "1"
+
+    elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_at
+    validate!(model_id: model_id, inputs: inputs, outputs: outputs)
+    puts format("BENCHMARK_SECONDS=%.9f", elapsed)
+    puts "Tests pass :)"
+  end
+
   def prime_backend!
     return if @backend_primed
 

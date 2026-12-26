@@ -20,31 +20,26 @@ module Wan
       end.parse!
 
       MX::Random.seed(seed)
-      benchmark = ENV["MLX_BENCHMARK"] == "1"
-      BenchmarkParity.prime_backend! if benchmark
-      start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      benchmark_started_at = BenchmarkParity.start
 
       model = model_class.new(**SMALL)
-      BenchmarkDeterministic.reinitialize_module!(model) if benchmark
+      BenchmarkDeterministic.reinitialize_module!(model) if benchmark_started_at
       x = MX.uniform([2, 4, 4, 4], -1.0, 1.0)
       t = MX.array([1.0])
       context = MX.uniform([4, 12], -1.0, 1.0)
       y, residual = model.call(x, t, context)
       MX.eval(y, residual)
-      elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - start
 
       raise "Incorrect latent shape" unless y.shape == x.shape
       raise "Incorrect residual shape" unless residual.shape == [1, 8, 24]
 
-      if benchmark
-        return if ENV["MLX_BENCHMARK_DRYRUN"] == "1"
-
-        BenchmarkParity.validate!(
+      if benchmark_started_at
+        BenchmarkParity.report!(
+          benchmark_started_at,
           model_id: "video/wan2.1",
           inputs: { x: x, t: t, context: context },
           outputs: { y: y, residual: residual }
         )
-        puts format("BENCHMARK_SECONDS=%.9f", elapsed)
         return
       end
 

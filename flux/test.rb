@@ -14,15 +14,11 @@ if $PROGRAM_NAME == __FILE__
     opts.on("--seed N", Integer, "PRNG seed") { |v| options[:seed] = v }
   end
   parser.parse!
-  benchmark_enabled = ENV["MLX_BENCHMARK"] == "1"
-  if benchmark_enabled
-    BenchmarkParity.prime_backend!
-    benchmark_started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-  end
+  benchmark_started_at = BenchmarkParity.start
 
   MLX::Core.random_seed(options[:seed])
 
-  if benchmark_enabled
+  if benchmark_started_at
     params = FluxExample::FluxParams.new(
       in_channels: 64,
       vec_in_dim: 32,
@@ -78,20 +74,12 @@ if $PROGRAM_NAME == __FILE__
     MLX::Core.eval(pred, loss)
 
     raise "training_loss returned non-finite" unless loss.item.finite?
-    if ENV["MLX_BENCHMARK_DRYRUN"] == "1"
-      exit 0
-    end
-    benchmark_parity_started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-    BenchmarkParity.validate!(
+    BenchmarkParity.report!(
+      benchmark_started_at,
       model_id: "flux",
       inputs: { x0: x0, guidance: guidance, t5_feat: t5_feat, clip_feat: clip_feat },
-      outputs: { pred: pred, loss: loss },
-      python_bin: ENV.fetch("PYTHON_BIN", "python3")
+      outputs: { pred: pred, loss: loss }
     )
-    benchmark_parity_elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - benchmark_parity_started_at
-    benchmark_elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - benchmark_started_at - benchmark_parity_elapsed
-    puts format("BENCHMARK_SECONDS=%.9f", benchmark_elapsed)
-    puts "Tests pass :)"
     exit 0
   end
 

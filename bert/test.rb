@@ -59,11 +59,7 @@ if $PROGRAM_NAME == __FILE__
     opts.on("--atol N", Float, "Absolute tolerance") { |v| options[:atol] = v }
   end
   parser.parse!
-  benchmark_enabled = ENV["MLX_BENCHMARK"] == "1"
-  if benchmark_enabled
-    BenchmarkParity.prime_backend!
-    benchmark_started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-  end
+  benchmark_started_at = BenchmarkParity.start
 
   if options[:integration]
     options[:text] = options[:text].compact.reject(&:empty?)
@@ -134,21 +130,13 @@ if $PROGRAM_NAME == __FILE__
       raise "BERT synthetic pooled shape mismatch: #{pooled.shape.inspect}"
     end
 
-    if benchmark_enabled
-      if ENV["MLX_BENCHMARK_DRYRUN"] == "1"
-        exit 0
-      end
-      benchmark_parity_started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-      BenchmarkParity.validate!(
+    if benchmark_started_at
+      BenchmarkParity.report!(
+        benchmark_started_at,
         model_id: "bert",
         inputs: { input_ids: input_ids, token_type_ids: token_type_ids, attention_mask: attention_mask },
-        outputs: { output: output, pooled: pooled },
-        python_bin: ENV.fetch("PYTHON_BIN", "python3")
+        outputs: { output: output, pooled: pooled }
       )
-      benchmark_parity_elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - benchmark_parity_started_at
-      benchmark_elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - benchmark_started_at - benchmark_parity_elapsed
-      puts format("BENCHMARK_SECONDS=%.9f", benchmark_elapsed)
-      puts "Tests pass :)"
       exit 0
     end
   end

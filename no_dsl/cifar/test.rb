@@ -14,11 +14,7 @@ if $PROGRAM_NAME == __FILE__
   end
   parser.parse!
 
-  benchmark_enabled = ENV["MLX_BENCHMARK"] == "1"
-  if benchmark_enabled
-    BenchmarkParity.prime_backend!
-    benchmark_started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-  end
+  benchmark_started_at = BenchmarkParity.start
 
   MLX::Core.random_seed(options[:seed])
 
@@ -28,6 +24,16 @@ if $PROGRAM_NAME == __FILE__
   MLX::Core.eval(logits)
   unless logits.shape == [4, 10]
     raise "Forward shape mismatch: expected [4, 10], got #{logits.shape.inspect}"
+  end
+
+  if benchmark_started_at
+    BenchmarkParity.report!(
+      benchmark_started_at,
+      model_id: "cifar",
+      inputs: { x: x },
+      outputs: { logits: logits }
+    )
+    exit 0
   end
 
   block = CifarExample::Block.new(16, 32, stride: 2)
@@ -94,22 +100,6 @@ if $PROGRAM_NAME == __FILE__
   end
   unless test_data.first.fetch("image").shape == [8, 32, 32, 3]
     raise "Iterator reset failed for test data"
-  end
-
-  if benchmark_enabled
-    if ENV["MLX_BENCHMARK_DRYRUN"] == "1"
-      exit 0
-    end
-    benchmark_parity_started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-    BenchmarkParity.validate!(
-      model_id: "cifar",
-      inputs: { x: x },
-      outputs: { logits: logits },
-      python_bin: ENV.fetch("PYTHON_BIN", "python3")
-    )
-    benchmark_parity_elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - benchmark_parity_started_at
-    benchmark_elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - benchmark_started_at - benchmark_parity_elapsed
-    puts format("BENCHMARK_SECONDS=%.9f", benchmark_elapsed)
   end
 
   puts "Tests pass :)"

@@ -25,11 +25,7 @@ if $PROGRAM_NAME == __FILE__
   end
   parser.parse!
 
-  benchmark_enabled = ENV["MLX_BENCHMARK"] == "1"
-  if benchmark_enabled
-    BenchmarkParity.prime_backend!
-    benchmark_started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-  end
+  benchmark_started_at = BenchmarkParity.start
 
   MLX::Core.random_seed(options[:seed])
 
@@ -52,6 +48,16 @@ if $PROGRAM_NAME == __FILE__
   end
   unless cache.length == args.num_hidden_layers
     raise "GGUF model cache length mismatch: expected #{args.num_hidden_layers}, got #{cache.length}"
+  end
+
+  if benchmark_started_at
+    BenchmarkParity.report!(
+      benchmark_started_at,
+      model_id: "llms/gguf_llm",
+      inputs: { prompt: prompt },
+      outputs: { logits: logits }
+    )
+    exit 0
   end
 
   generator = GGUFLLM.generate(prompt, model, temp: 0.0)
@@ -97,22 +103,6 @@ if $PROGRAM_NAME == __FILE__
   )
   unless config["vocab_size"] == 3 && config["rope_traditional"] == true
     raise "GGUF config extraction mismatch"
-  end
-
-  if benchmark_enabled
-    if ENV["MLX_BENCHMARK_DRYRUN"] == "1"
-      exit 0
-    end
-    benchmark_parity_started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-    BenchmarkParity.validate!(
-      model_id: "llms/gguf_llm",
-      inputs: { prompt: prompt },
-      outputs: { logits: logits },
-      python_bin: ENV.fetch("PYTHON_BIN", "python3")
-    )
-    benchmark_parity_elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - benchmark_parity_started_at
-    benchmark_elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - benchmark_started_at - benchmark_parity_elapsed
-    puts format("BENCHMARK_SECONDS=%.9f", benchmark_elapsed)
   end
 
   puts "Tests pass :)"
