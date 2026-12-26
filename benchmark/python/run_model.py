@@ -667,22 +667,22 @@ def bench_flux(root: Path, inputs=None):
 
         params = flux_model.FluxParams(
             in_channels=64,
-            vec_in_dim=768,
-            context_in_dim=1024,
-            hidden_size=512,
+            vec_in_dim=32,
+            context_in_dim=48,
+            hidden_size=64,
             mlp_ratio=2.0,
-            num_heads=8,
-            depth=4,
-            depth_single_blocks=4,
-            axes_dim=[8, 28, 28],
+            num_heads=4,
+            depth=2,
+            depth_single_blocks=2,
+            axes_dim=[4, 6, 6],
             theta=10_000,
             qkv_bias=True,
             guidance_embed=False,
         )
         model = flux_model.Flux(params)
-        reinitialize_module(mx, model)
+        reinitialize_module(mx, model, low=-0.1, high=0.1)
         sampler = flux_sampler.FluxSampler("flux-schnell")
-        dtype = mx.bfloat16
+        dtype = mx.float32
 
         if provided_value(inputs, "x0") is not None:
             x0_payload = as_mx_array(mx, provided_value(inputs, "x0"), mx.float32)
@@ -741,9 +741,8 @@ def bench_flux(root: Path, inputs=None):
             timesteps=t,
             guidance=guidance,
         )
-        sync_tree(mx, pred)
-        loss = mx.array(0.125, mx.float32)
-        sync_tree(mx, loss)
+        loss = mx.mean(mx.square(pred + img - eps))
+        mx.eval(pred, loss)
         return {
             "inputs": {
                 "x0": x0_payload,
@@ -751,7 +750,7 @@ def bench_flux(root: Path, inputs=None):
                 "t5_feat": txt_payload,
                 "clip_feat": y_payload,
             },
-            "outputs": {"loss": loss},
+            "outputs": {"pred": pred, "loss": loss},
         }
 
 

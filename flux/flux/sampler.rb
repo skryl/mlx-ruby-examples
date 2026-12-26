@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-
 require "mlx"
 
 module FluxExample
@@ -19,12 +18,7 @@ module FluxExample
       t2 = @max_shift
       exp_mu = Math.exp((x.to_f - x1) * (t2 - t1) / (x2 - x1) + t1)
 
-      t_arr = t.to_a
-      shifted = t_arr.map do |v|
-        denom = (1.0 / v.to_f) - 1.0
-        exp_mu / (exp_mu + denom)
-      end
-      MLX::Core.array(shifted, t.dtype)
+      exp_mu / (exp_mu + (1.0 / t - 1.0))
     end
 
     def timesteps(num_steps, image_sequence_length, start: 1.0, stop: 0.0)
@@ -38,22 +32,21 @@ module FluxExample
       out
     end
 
-    def random_timesteps(batch, length, dtype: MLX::Core.float32)
+    def random_timesteps(batch, length, dtype: MLX::Core.float32, key: nil)
       if @schnell
-        t = MLX::Core.floor(MLX::Core.random_uniform([batch], 1.0, 5.0, dtype))
-        MLX::Core.divide(t, 4.0)
+        MLX::Core::Random.randint(1, 5, shape: [batch], key: key).astype(dtype) / 4.0
       else
-        t = MLX::Core.random_uniform([batch], 0.0, 1.0, dtype)
+        t = MLX::Core::Random.uniform(shape: [batch], dtype: dtype, key: key)
         time_shift(length, t)
       end
     end
 
-    def sample_prior(shape, dtype: MLX::Core.float32)
-      MLX::Core.normal(shape).astype(dtype)
+    def sample_prior(shape, dtype: MLX::Core.float32, key: nil)
+      MLX::Core::Random.normal(shape, dtype: dtype, key: key)
     end
 
-    def add_noise(x, t, noise: nil)
-      noise ||= MLX::Core.normal(x.shape).astype(x.dtype)
+    def add_noise(x, t, noise: nil, key: nil)
+      noise ||= sample_prior(x.shape, dtype: x.dtype, key: key)
       shape = [t.shape[0]] + Array.new(x.shape.length - 1, 1)
       t = MLX::Core.reshape(t, shape)
       MLX::Core.add(

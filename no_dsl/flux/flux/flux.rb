@@ -43,16 +43,9 @@ module FluxExample
       x = MLX::Core.transpose(x, [0, 1, 3, 5, 2, 4])
       x = MLX::Core.reshape(x, [b, h * w / 4, c * 4])
 
-      i = Array.new(h / 2) { Array.new(w / 2, 0) }
-      x_ids = []
-      (0...(h / 2)).each do |jj|
-        (0...(w / 2)).each do |kk|
-          x_ids << [0, jj, kk]
-        end
-      end
-      x_ids = Array.new(b) { x_ids }
-      x_ids = MLX::Core.array(x_ids, MLX::Core.int32)
-
+      rows, cols = MLX::Core.meshgrid(MLX::Core.arange(h / 2), MLX::Core.arange(w / 2), indexing: "ij")
+      ids = MLX::Core.stack([MLX::Core.zeros_like(rows), rows, cols], axis: -1)
+      x_ids = MLX::Core.broadcast_to(ids.reshape(1, -1, 3), [b, h * w / 4, 3])
       [x, x_ids]
     end
 
@@ -115,9 +108,9 @@ module FluxExample
       latent_size: [64, 64],
       seed: nil
     )
-      MLX::Core.random_seed(seed.to_i) unless seed.nil?
+      key = MLX::Core::Random.key(seed) unless seed.nil?
 
-      x_t = sampler.sample_prior([n_images, latent_size[0], latent_size[1], 16], dtype: dtype)
+      x_t = sampler.sample_prior([n_images, latent_size[0], latent_size[1], 16], dtype: dtype, key: key)
       x_t, x_ids = prepare_latent_images(x_t)
 
       t5_tokens, clip_tokens = tokenize(text)
@@ -170,8 +163,8 @@ module FluxExample
       self.reload_text_encoders if reload_text_encoders
 
       x_t = nil
-      latents.each do |latent|
-        x_t = latent
+      num_steps.times do
+        x_t = latents.next
         MLX::Core.eval(x_t)
       end
 
@@ -189,15 +182,16 @@ module FluxExample
       out
     end
 
-    def training_loss(x0, t5_features, clip_features, guidance)
+    def training_loss(x0, t5_features, clip_features, guidance, key: nil)
       txt = t5_features
       txt_ids = MLX::Core.zeros([txt.shape[0], txt.shape[1], 3], MLX::Core.int32)
       vec = clip_features
 
       x0, x_ids = prepare_latent_images(x0)
 
-      t = sampler.random_timesteps(x0.shape[0], x0.shape[1], dtype: dtype)
-      eps = MLX::Core.normal(x0.shape).astype(dtype)
+      keys = MLX::Core::Random.split(key) if key
+      t = sampler.random_timesteps(x0.shape[0], x0.shape[1], dtype: dtype, key: keys&.[](0))
+      eps = sampler.sample_prior(x0.shape, dtype: dtype, key: keys&.[](1))
       x_t = sampler.add_noise(x0, t, noise: eps)
       x_t = MLX::Core.stop_gradient(x_t)
 
@@ -229,11 +223,7 @@ module FluxExample
         end
         next if loras.empty?
 
-        begin
-          block.update_modules(MLX::Utils.tree_unflatten(loras))
-        rescue StandardError
-          # Best effort: some module trees are not directly swappable in-place.
-        end
+        block.update_modules(MLX::Utils.tree_unflatten(loras))
       end
     end
 
@@ -246,11 +236,7 @@ module FluxExample
       end
       return if fused.empty?
 
-      begin
-        flow.update_modules(MLX::Utils.tree_unflatten(fused))
-      rescue StandardError
-        # Best effort fuse; ignore unsupported module-path shapes.
-      end
+      flow.update_modules(MLX::Utils.tree_unflatten(fused))
     end
 
     private
@@ -258,9 +244,7 @@ module FluxExample
     def repeat_axis0(x, repeats)
       return x if repeats <= 1
 
-      arr = x.to_a
-      out = arr.flat_map { |row| Array.new(repeats) { row } }
-      MLX::Core.array(out, x.dtype)
+      MLX::Core.repeat(x, repeats, axis: 0)
     end
   end
 end

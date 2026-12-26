@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-
 require "mlx"
 
 module FluxExample
@@ -18,8 +17,6 @@ module FluxExample
       lora_lin
     end
 
-    attr_accessor :linear
-
     def initialize(input_dims:, output_dims:, r: 8, dropout: 0.0, scale: 1.0, bias: false)
       super()
       self.linear = MLX::NN::Linear.new(input_dims, output_dims, bias: bias)
@@ -33,7 +30,7 @@ module FluxExample
 
     def fuse
       base = linear
-      has_bias = !base.bias.nil?
+      has_bias = base.key?("bias")
       output_dims, input_dims = base.weight.shape
       fused = MLX::NN::Linear.new(input_dims, output_dims, bias: has_bias)
 

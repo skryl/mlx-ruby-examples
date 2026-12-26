@@ -1,6 +1,10 @@
 # FLUX (MLX Ruby + DSL)
 
-Ruby port of `mlx-examples/flux` with full file coverage and synthetic-friendly defaults.
+This example uses compact FLUX layers, text encoders and a latent autoencoder.
+Run the offline example to exercise sampling with randomly initialized weights.
+The compact dimensions differ from the full FLUX.1 checkpoints. For local
+weights, select matching dimensions in `flux/utils.rb` and set `FLUX_SCHNELL`
+or `FLUX_DEV` and `AE` to the corresponding files.
 
 ## Files
 
@@ -24,19 +28,26 @@ Ruby port of `mlx-examples/flux` with full file coverage and synthetic-friendly 
 
 ## Run
 
-Text-to-image:
+Run the offline text-to-image pipeline.
 
 ```bash
-ruby flux/txt2image.rb --model schnell --n-images 2 --image-size 256x256 "A photo of an astronaut riding a horse on Mars"
+bundle exec ruby flux/txt2image.rb --offline --model schnell --n-images 2 --image-size 256x256 --seed 7 "A photo of an astronaut riding a horse on Mars"
 ```
 
-Interactive session:
+Use `--quantize` for weight quantization. On multiple MLX ranks, the CLI
+splits a divisible batch across ranks and gathers the result on rank zero.
+For an uneven batch or `--force-shard`, it splits whole attention heads and
+MLP channels across ranks. The group size must divide both. Each rank needs
+the same weights and prompt. Sharding fuses LoRA adapters before quantization.
+The CLI writes PPM output only on rank zero.
+
+Start an interactive session.
 
 ```bash
 ruby flux/generate_interactive.rb --model schnell --output flux/out.ppm
 ```
 
-Dreambooth finetuning:
+Fine-tune a LoRA adapter with DreamBooth.
 
 ```bash
 ruby flux/dreambooth.rb \

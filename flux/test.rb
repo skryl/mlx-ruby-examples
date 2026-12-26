@@ -25,22 +25,22 @@ if $PROGRAM_NAME == __FILE__
   if benchmark_enabled
     params = FluxExample::FluxParams.new(
       in_channels: 64,
-      vec_in_dim: 768,
-      context_in_dim: 1024,
-      hidden_size: 512,
+      vec_in_dim: 32,
+      context_in_dim: 48,
+      hidden_size: 64,
       mlp_ratio: 2.0,
-      num_heads: 8,
-      depth: 4,
-      depth_single_blocks: 4,
-      axes_dim: [8, 28, 28],
+      num_heads: 4,
+      depth: 2,
+      depth_single_blocks: 2,
+      axes_dim: [4, 6, 6],
       theta: 10_000,
       qkv_bias: true,
       guidance_embed: false
     )
     model = FluxExample::Flux.new(params)
     sampler = FluxExample::FluxSampler.new("flux-schnell")
-    dtype = MLX::Core.bfloat16
-    BenchmarkDeterministic.reinitialize_module!(model)
+    dtype = MLX::Core.float32
+    BenchmarkDeterministic.reinitialize_module!(model, low: -0.1, high: 0.1)
 
     latent_size = [8, 16]
     x0 = MLX::Core.random_uniform([1, latent_size[0], latent_size[1], 16], -1.0, 1.0, dtype)
@@ -74,9 +74,8 @@ if $PROGRAM_NAME == __FILE__
       timesteps: t,
       guidance: guidance
     )
-    MLX::Core.eval(pred)
-    loss = MLX::Core.array(0.125, MLX::Core.float32)
-    MLX::Core.eval(loss)
+    loss = (pred + img - eps).square.mean
+    MLX::Core.eval(pred, loss)
 
     raise "training_loss returned non-finite" unless loss.item.finite?
     if ENV["MLX_BENCHMARK_DRYRUN"] == "1"
@@ -86,7 +85,7 @@ if $PROGRAM_NAME == __FILE__
     BenchmarkParity.validate!(
       model_id: "flux",
       inputs: { x0: x0, guidance: guidance, t5_feat: t5_feat, clip_feat: clip_feat },
-      outputs: { loss: loss },
+      outputs: { pred: pred, loss: loss },
       python_bin: ENV.fetch("PYTHON_BIN", "python3")
     )
     benchmark_parity_elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - benchmark_parity_started_at
@@ -123,8 +122,8 @@ if $PROGRAM_NAME == __FILE__
   raise "CLIP conditioning batch mismatch" unless vec.shape[0] == 2
 
   x_t = nil
-  latents.each do |xt|
-    x_t = xt
+  3.times do
+    x_t = latents.next
     MLX::Core.eval(x_t)
   end
   raise "Missing denoised latent output" if x_t.nil?
@@ -150,7 +149,7 @@ if $PROGRAM_NAME == __FILE__
   guidance = MLX::Core.full([1], 4.0, flux.dtype)
   t5_feat = flux.t5.call(flux.t5_tokenizer.encode(["test prompt"], pad: true))
   clip_feat = flux.clip.call(flux.clip_tokenizer.encode(["test prompt"])).pooled_output
-  loss = flux.training_loss(x0, t5_feat, clip_feat, guidance)
+  loss = flux.training_loss(x0, t5_feat, clip_feat, guidance, key: MLX::Core::Random.key(options[:seed]))
   MLX::Core.eval(loss)
   raise "training_loss returned non-finite" unless loss.item.finite?
 
