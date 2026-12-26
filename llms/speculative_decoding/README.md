@@ -15,7 +15,7 @@ Ruby/DSL port of `mlx-examples/llms/speculative_decoding` using T5 models.
 Install Python dependencies used by conversion, config loading, and tokenizer bridges:
 
 ```bash
-pip install transformers numpy
+python3 -m pip install transformers numpy torch sentencepiece
 ```
 
 ## Convert Models

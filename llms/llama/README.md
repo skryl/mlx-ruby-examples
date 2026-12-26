@@ -13,7 +13,7 @@ Ruby/DSL port of `mlx-examples/llms/llama`.
 Install Python dependencies used by conversion and tokenization bridges:
 
 ```bash
-pip install mlx torch transformers sentencepiece numpy
+python3 -m pip install -r llms/requirements.txt
 ```
 
 ## Convert Weights

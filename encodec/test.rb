@@ -15,9 +15,9 @@ if $PROGRAM_NAME == __FILE__
   end
   parser.parse!
   benchmark_enabled = ENV["MLX_BENCHMARK"] == "1"
-  benchmark_device = ENV["MLX_BENCHMARK_DEVICE"].to_s.strip.downcase
-  # Encodec LSTM kernel path is GPU-only; keep CPU benchmark path comparable with python harness.
-  benchmark_num_lstm_layers = benchmark_enabled && benchmark_device == "cpu" ? 0 : 1
+  benchmark_device = BenchmarkParity.normalized_device(ENV["MLX_BENCHMARK_DEVICE"])
+  # The Python EnCodec LSTM uses a custom Metal kernel.
+  benchmark_num_lstm_layers = benchmark_enabled && (benchmark_device == "cpu" || !MLX::Core::Metal.is_available) ? 0 : 1
   if benchmark_enabled
     BenchmarkParity.prime_backend!
     benchmark_started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)

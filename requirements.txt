@@ -9,6 +9,7 @@
 -r flux/requirements.txt
 -r gcn/requirements.txt
 -r llava/requirements.txt
+-r llms/requirements.txt
 -r lora/requirements.txt
 -r mnist/requirements.txt
 -r musicgen/requirements.txt

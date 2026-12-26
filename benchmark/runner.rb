@@ -16,7 +16,8 @@ module BenchmarkRunner
   BENCH_ROOT = ROOT.join("tmp", "benchmark").freeze
   LOG_DIR = BENCH_ROOT.join("logs").freeze
   RESULTS_DIR = BENCH_ROOT.join("results").freeze
-  DEVICE_ORDER = %w[cpu gpu].freeze
+  DEVICES = %w[cpu gpu].freeze
+  PYTHON_REQUIREMENTS = ROOT.join("benchmark", "requirements.txt").freeze
   RUBY_DEVICE_REQUIRE = {
     "cpu" => ROOT.join("benchmark", "ruby", "force_cpu.rb").freeze,
     "gpu" => ROOT.join("benchmark", "ruby", "force_gpu.rb").freeze
@@ -25,7 +26,8 @@ module BenchmarkRunner
   PREFERRED_PYTHON_CANDIDATES = %w[
     python3.12
     python3.11
-    python3.10
+    python3.13
+    python3.14
     python3
     python
   ].freeze
@@ -34,153 +36,118 @@ module BenchmarkRunner
     {
       id: "bert",
       ruby_script: "bert/test.rb",
-      python_marker: "bert/model.py",
-      python_requirements: ["bert/requirements.txt"]
+      python_marker: "bert/model.py"
     },
     {
       id: "cifar",
       ruby_script: "cifar/test.rb",
-      python_marker: "cifar/resnet.py",
-      python_requirements: ["cifar/requirements.txt"]
+      python_marker: "cifar/resnet.py"
     },
     {
       id: "clip",
       ruby_script: "clip/test.rb",
-      python_marker: "clip/model.py",
-      python_requirements: ["clip/requirements.txt"]
+      python_marker: "clip/model.py"
     },
     {
       id: "cvae",
       ruby_script: "cvae/test.rb",
-      python_marker: "cvae/vae.py",
-      python_requirements: ["cvae/requirements.txt"]
+      python_marker: "cvae/vae.py"
     },
     {
       id: "encodec",
       ruby_script: "encodec/test.rb",
-      python_marker: "encodec/encodec.py",
-      python_requirements: ["encodec/requirements.txt"]
+      python_marker: "encodec/encodec.py"
     },
     {
       id: "flux",
       ruby_script: "flux/test.rb",
-      python_marker: "flux/flux/model.py",
-      python_requirements: ["flux/requirements.txt"]
+      python_marker: "flux/flux/model.py"
     },
     {
       id: "gcn",
       ruby_script: "gcn/test.rb",
-      python_marker: "gcn/gcn.py",
-      python_requirements: ["gcn/requirements.txt"]
+      python_marker: "gcn/gcn.py"
     },
     {
       id: "llava",
       ruby_script: "llava/test.rb",
-      python_marker: "llava/llava.py",
-      python_requirements: ["llava/requirements.txt"]
+      python_marker: "llava/llava.py"
     },
     {
       id: "llms/gguf_llm",
       ruby_script: "llms/gguf_llm/test.rb",
-      python_marker: "llms/gguf_llm/models.py",
-      python_requirements: []
+      python_marker: "llms/gguf_llm/models.py"
     },
     {
       id: "llms/llama",
       ruby_script: "llms/llama/test.rb",
-      python_marker: "llms/llama/llama.py",
-      python_requirements: []
+      python_marker: "llms/llama/llama.py"
     },
     {
       id: "llms/mistral",
       ruby_script: "llms/mistral/test.rb",
-      python_marker: "llms/mistral/mistral.py",
-      python_requirements: []
+      python_marker: "llms/mistral/mistral.py"
     },
     {
       id: "llms/mixtral",
       ruby_script: "llms/mixtral/test.rb",
-      python_marker: "llms/mixtral/mixtral.py",
-      python_requirements: []
+      python_marker: "llms/mixtral/mixtral.py"
     },
     {
       id: "llms/speculative_decoding",
       ruby_script: "llms/speculative_decoding/test.rb",
-      python_marker: "llms/speculative_decoding/model.py",
-      python_requirements: []
+      python_marker: "llms/speculative_decoding/model.py"
     },
     {
       id: "lora",
       ruby_script: "lora/test.rb",
-      python_marker: "lora/models.py",
-      python_requirements: ["lora/requirements.txt"]
+      python_marker: "lora/models.py"
     },
     {
       id: "mnist",
       ruby_script: "mnist/test.rb",
-      python_marker: "mnist/main.py",
-      python_requirements: ["mnist/requirements.txt"]
+      python_marker: "mnist/main.py"
     },
     {
       id: "musicgen",
       ruby_script: "musicgen/test.rb",
-      python_marker: "musicgen/musicgen.py",
-      python_requirements: ["musicgen/requirements.txt"]
+      python_marker: "musicgen/musicgen.py"
     },
     {
       id: "normalizing_flow",
       ruby_script: "normalizing_flow/test.rb",
-      python_marker: "normalizing_flow/flows.py",
-      python_requirements: ["normalizing_flow/requirements.txt"]
+      python_marker: "normalizing_flow/flows.py"
     },
     {
       id: "segment_anything",
       ruby_script: "segment_anything/test.rb",
-      python_marker: "segment_anything/segment_anything/image_encoder.py",
-      python_requirements: ["segment_anything/requirements.txt"]
+      python_marker: "segment_anything/segment_anything/image_encoder.py"
     },
     {
       id: "speechcommands",
       ruby_script: "speechcommands/test.rb",
-      python_marker: "speechcommands/kwt.py",
-      python_requirements: ["speechcommands/requirements.txt"]
+      python_marker: "speechcommands/kwt.py"
     },
     {
       id: "stable_diffusion",
       ruby_script: "stable_diffusion/test.rb",
-      python_marker: "stable_diffusion/stable_diffusion/unet.py",
-      python_requirements: ["stable_diffusion/requirements.txt"]
+      python_marker: "stable_diffusion/stable_diffusion/unet.py"
     },
     {
       id: "t5",
       ruby_script: "t5/test.rb",
-      python_marker: "t5/t5.py",
-      python_requirements: ["t5/requirements.txt"]
+      python_marker: "t5/t5.py"
     },
     {
       id: "transformer_lm",
       ruby_script: "transformer_lm/test.rb",
-      python_marker: "transformer_lm/main.py",
-      python_requirements: ["transformer_lm/requirements.txt"]
+      python_marker: "transformer_lm/main.py"
     },
     {
       id: "whisper",
       ruby_script: "whisper/test.rb",
-      python_marker: "whisper/mlx_whisper/whisper.py",
-      python_requirements: []
+      python_marker: "whisper/mlx_whisper/whisper.py"
     }
-  ].freeze
-
-  EXTRA_PYTHON_PACKAGES = %w[
-    mlx
-    numpy
-    transformers
-    huggingface_hub
-    tqdm
-    sentencepiece
-    protobuf
-    Pillow
-    tiktoken
   ].freeze
 
   module_function
@@ -202,7 +169,8 @@ module BenchmarkRunner
     python_base = resolve_python_base_command
     python_base_version = python_command_version(python_base)
     python_base_abiflags = python_command_abiflags(python_base)
-    venv_python = setup_python_environment!(python_base: python_base, selected_specs: selected_specs)
+    venv_python = setup_python_environment!(python_base: python_base)
+    devices = select_devices(ENV["DEVICES"], available_devices(venv_python))
     ruby_bin = RbConfig.ruby
 
     puts "Benchmark mode: #{mode}"
@@ -210,12 +178,14 @@ module BenchmarkRunner
     puts "Python base command: #{python_base.join(' ')}#{python_base_version ? " (#{python_base_version.join('.')}#{python_base_abiflags})" : ''}"
     puts "Python executable: #{venv_python}"
     puts "Ruby executable: #{ruby_bin}"
+    puts "Devices: #{devices.join(', ')}"
     puts "Warmup iterations: #{warmup}"
     puts "Measured iterations: #{runs}"
     puts
 
     python_results = run_python_benchmarks(
       specs: selected_specs,
+      devices: devices,
       python_bin: venv_python,
       runs: runs,
       warmup: warmup,
@@ -224,6 +194,7 @@ module BenchmarkRunner
 
     ruby_results = run_ruby_benchmarks(
       specs: selected_specs,
+      devices: devices,
       ruby_bin: ruby_bin,
       python_bin: venv_python,
       mode: mode,
@@ -237,6 +208,7 @@ module BenchmarkRunner
       runs: runs,
       warmup: warmup,
       specs: selected_specs,
+      devices: devices,
       python_results: python_results,
       ruby_results: ruby_results
     )
@@ -244,34 +216,43 @@ module BenchmarkRunner
     emit_report(report)
     write_report(report)
 
-    failures = report.fetch(:rows).select { |row| critical_row_failure?(row) }
-    partial_failures = report.fetch(:rows).reject { |row| failures.include?(row) }.select { |row| row.fetch(:python_status) != 0 || row.fetch(:ruby_status) != 0 }
-
-    if failures.empty? && partial_failures.empty?
-      return
+    failures = report.fetch(:rows).reject do |row|
+      row.fetch(:python_status).zero? && row.fetch(:ruby_status).zero?
     end
-
-    unless partial_failures.empty?
-      warn
-      warn "benchmark completed with partial device failures:"
-      partial_failures.each do |row|
-        py = row.fetch(:python)
-        rb = row.fetch(:ruby)
-        warn "  - #{row.fetch(:id)} (py=#{status_pair(py)}, rb=#{status_pair(rb)})"
-      end
-    end
-
     return if failures.empty?
 
-    warn
-    warn "benchmark hard failures detected (all devices failed for at least one language):"
     failures.each do |row|
-      py = row.fetch(:python)
-      rb = row.fetch(:ruby)
-      warn "  - #{row.fetch(:id)} (py=#{status_pair(py)}, rb=#{status_pair(rb)})"
+      warn "  - #{row.fetch(:id)} (py=#{status_pair(row.fetch(:python))}, rb=#{status_pair(row.fetch(:ruby))})"
     end
+    abort "Benchmark failed on one or more selected devices (cpu/gpu). See #{LOG_DIR}."
+  end
 
-    exit 1
+  def available_devices(python_bin)
+    require "mlx"
+
+    # Linux wheels may be CPU-only even when the Ruby extension has CUDA.
+    probe = <<~PYTHON
+      import json
+      import mlx.core as mx
+      if mx.__version__ != "#{MLX::VERSION}":
+          raise RuntimeError(f"Expected Python MLX #{MLX::VERSION}, got {mx.__version__}")
+      print(json.dumps([d for d in ("cpu", "gpu") if mx.is_available(getattr(mx, d))]))
+    PYTHON
+    python_devices = JSON.parse(capture_stdout([python_bin, "-c", probe]))
+    (DEVICES & python_devices).select { |device| MLX::Core.is_available(MLX::Core.public_send(device)) }
+  end
+
+  def select_devices(raw, available)
+    devices = raw.to_s.strip.empty? ? available : raw.downcase.split(",").map(&:strip).uniq
+    raise ArgumentError, "No benchmark devices selected" if devices.empty?
+
+    unknown = devices - DEVICES
+    raise ArgumentError, "Unknown DEVICES: #{unknown.join(', ')}" unless unknown.empty?
+
+    missing = devices - available
+    raise ArgumentError, "Device unavailable in Ruby or Python MLX: #{missing.join(', ')}" unless missing.empty?
+
+    devices
   end
 
   def validate_mode!(mode)
@@ -296,6 +277,8 @@ module BenchmarkRunner
     return specs if raw_filter.nil? || raw_filter.strip.empty?
 
     wanted = raw_filter.split(",").map(&:strip).reject(&:empty?)
+    raise ArgumentError, "No models selected" if wanted.empty?
+
     unknown = wanted - specs.map { |s| s.fetch(:id) }
     unless unknown.empty?
       raise ArgumentError, "Unknown model(s) in MODELS: #{unknown.join(', ')}"
@@ -327,14 +310,8 @@ module BenchmarkRunner
   def resolve_python_base_command
     env_python = ENV["PYTHON_BIN"]
     unless env_python.nil? || env_python.strip.empty?
-      explicit = Shellwords.split(env_python)
-      explicit_version = python_command_version(explicit)
+      explicit = File.executable?(env_python) ? [env_python] : Shellwords.split(env_python)
       explicit_abiflags = python_command_abiflags(explicit)
-      if explicit_version && explicit_version[0] == 3 && explicit_version[1] > 12
-        warn "Warning: PYTHON_BIN resolves to Python #{explicit_version.join('.')}."
-        warn "The 'mlx' Python package may be unavailable for this version."
-        warn "If setup fails, set PYTHON_BIN to a Python 3.12/3.11 executable."
-      end
       if explicit_abiflags.include?("t")
         warn "Warning: PYTHON_BIN appears to be a free-threaded Python build (abiflags='#{explicit_abiflags}')."
         warn "MLX wheels are typically not published for cp* t ABIs (e.g., cp313t)."
@@ -366,7 +343,11 @@ module BenchmarkRunner
     MSG
   end
 
-  def setup_python_environment!(python_base:, selected_specs:)
+  def setup_python_environment!(python_base:)
+    if ENV["SKIP_PYTHON_REQUIREMENTS"] == "1"
+      return capture_stdout(python_base + ["-c", "import sys; print(sys.executable)"]).strip
+    end
+
     venv_dir = venv_dir_for(python_base)
     venv_python = venv_dir.join("bin", "python")
 
@@ -380,7 +361,7 @@ module BenchmarkRunner
       ensure_command_success!(python_base + ["-m", "venv", venv_dir.to_s], label: "create venv", timeout: 600)
     end
 
-    digest = dependency_digest(selected_specs)
+    digest = Digest::SHA256.file(PYTHON_REQUIREMENTS).hexdigest
     stamp_file = venv_dir.join(".python_deps.sha256")
     up_to_date = stamp_file.exist? && stamp_file.read.strip == digest
 
@@ -396,17 +377,9 @@ module BenchmarkRunner
       timeout: 900
     )
 
-    requirement_files(selected_specs).each do |req_file|
-      ensure_command_success!(
-        [venv_python.to_s, "-m", "pip", "install", "-r", req_file.to_s],
-        label: "install #{req_file.relative_path_from(SUBMODULE_ROOT)}",
-        timeout: 900
-      )
-    end
-
     ensure_command_success!(
-      [venv_python.to_s, "-m", "pip", "install", *EXTRA_PYTHON_PACKAGES],
-      label: "install shared benchmark dependencies",
+      [venv_python.to_s, "-m", "pip", "install", "-r", PYTHON_REQUIREMENTS.to_s],
+      label: "install benchmark dependencies",
       timeout: 900
     )
 
@@ -474,31 +447,11 @@ module BenchmarkRunner
     BENCH_ROOT.join(".venv_#{digest}")
   end
 
-  def requirement_files(_selected_specs)
-    []
-  end
-
-  def dependency_digest(selected_specs)
-    commit = capture_stdout(["git", "-C", SUBMODULE_ROOT.to_s, "rev-parse", "HEAD"]).strip
-    req_payload = requirement_files(selected_specs).map do |path|
-      "#{path.relative_path_from(SUBMODULE_ROOT)}\n#{path.read}"
-    end
-
-    payload = [
-      "submodule=#{commit}",
-      "specs=#{selected_specs.map { |s| s.fetch(:id) }.join(',')}",
-      "requirements:\n#{req_payload.join("\n---\n")}",
-      "extras=#{EXTRA_PYTHON_PACKAGES.join(',')}"
-    ].join("\n")
-
-    Digest::SHA256.hexdigest(payload)
-  end
-
-  def run_python_benchmarks(specs:, python_bin:, runs:, warmup:, timeout:)
+  def run_python_benchmarks(specs:, devices:, python_bin:, runs:, warmup:, timeout:)
     puts "=== Python Benchmarks ==="
     results = specs.each_with_object({}) { |spec, out| out[spec.fetch(:id)] = {} }
 
-    DEVICE_ORDER.each do |device|
+    devices.each do |device|
       puts "Device: #{device}"
       specs.each do |spec|
         id = spec.fetch(:id)
@@ -526,11 +479,11 @@ module BenchmarkRunner
     results
   end
 
-  def run_ruby_benchmarks(specs:, ruby_bin:, python_bin:, mode:, runs:, warmup:, timeout:)
+  def run_ruby_benchmarks(specs:, devices:, ruby_bin:, python_bin:, mode:, runs:, warmup:, timeout:)
     puts "=== Ruby Benchmarks (#{mode}) ==="
     results = specs.each_with_object({}) { |spec, out| out[spec.fetch(:id)] = {} }
 
-    DEVICE_ORDER.each do |device|
+    devices.each do |device|
       puts "Device: #{device}"
       require_path = RUBY_DEVICE_REQUIRE.fetch(device)
 
@@ -603,8 +556,9 @@ module BenchmarkRunner
           measured_seconds = sample_parser.call(result.fetch(:stdout))
           if parity_parser
             payload[:parity] = parity_parser.call(result.fetch(:stdout))
-            if !is_warmup && payload[:parity].nil?
-              raise ArgumentError, "Ruby benchmark did not emit BENCHMARK_PARITY line"
+            checks = %w[input_shape_match input_content_match output_shape_match output_content_match]
+            unless checks.all? { |key| payload[:parity]&.fetch(key, false) == true }
+              raise ArgumentError, "Ruby benchmark did not report successful parity"
             end
           end
         rescue StandardError => e
@@ -725,13 +679,13 @@ module BenchmarkRunner
     end
   end
 
-  def build_report(mode:, runs:, warmup:, specs:, python_results:, ruby_results:)
+  def build_report(mode:, runs:, warmup:, specs:, devices:, python_results:, ruby_results:)
     rows = specs.map do |spec|
       id = spec.fetch(:id)
-      py_cpu = device_result(python_results, id, "cpu")
-      py_gpu = device_result(python_results, id, "gpu")
-      rb_cpu = device_result(ruby_results, id, "cpu")
-      rb_gpu = device_result(ruby_results, id, "gpu")
+      py_cpu = device_result(python_results, id, "cpu", devices)
+      py_gpu = device_result(python_results, id, "gpu", devices)
+      rb_cpu = device_result(ruby_results, id, "cpu", devices)
+      rb_gpu = device_result(ruby_results, id, "gpu", devices)
 
       py_cpu_s = py_cpu.fetch(:seconds)
       py_gpu_s = py_gpu.fetch(:seconds)
@@ -770,6 +724,7 @@ module BenchmarkRunner
 
     {
       generated_at: Time.now.utc.iso8601,
+      devices: devices,
       mode: mode,
       runs: runs,
       warmup: warmup,
@@ -777,7 +732,11 @@ module BenchmarkRunner
     }
   end
 
-  def device_result(results, id, device)
+  def device_result(results, id, device, devices)
+    unless devices.include?(device)
+      return { status: nil, seconds: nil, samples: [], iterations: [] }
+    end
+
     result = results.fetch(id, {}).fetch(device, nil)
     return result unless result.nil?
 
@@ -818,7 +777,7 @@ module BenchmarkRunner
   end
 
   def aggregate_status(*results)
-    statuses = results.flatten.compact.map { |entry| entry.fetch(:status).to_i }
+    statuses = results.filter_map { |entry| entry.fetch(:status) }
     statuses.find { |code| code != 0 } || 0
   end
 
@@ -899,24 +858,8 @@ module BenchmarkRunner
     value ? "✓" : "✗"
   end
 
-  def format_status_pair(language_payload)
-    cpu = language_payload.fetch("cpu").fetch(:status).to_i
-    gpu = language_payload.fetch("gpu").fetch(:status).to_i
-    "#{cpu}/#{gpu}"
-  end
-
   def status_pair(language_payload)
-    cpu = language_payload.fetch("cpu").fetch(:status).to_i
-    gpu = language_payload.fetch("gpu").fetch(:status).to_i
-    "#{cpu}/#{gpu}"
-  end
-
-  def critical_row_failure?(row)
-    py = row.fetch(:python)
-    rb = row.fetch(:ruby)
-    py_all_failed = py.fetch("cpu").fetch(:status).to_i != 0 && py.fetch("gpu").fetch(:status).to_i != 0
-    rb_all_failed = rb.fetch("cpu").fetch(:status).to_i != 0 && rb.fetch("gpu").fetch(:status).to_i != 0
-    py_all_failed || rb_all_failed
+    DEVICES.map { |device| language_payload.fetch(device).fetch(:status) || "-" }.join("/")
   end
 
   def write_report(report)
@@ -1023,5 +966,4 @@ module BenchmarkRunner
   end
 end
 
-mode = ARGV.shift || "dsl"
-BenchmarkRunner.run(mode: mode)
+BenchmarkRunner.run(mode: ARGV.shift || "dsl") if $PROGRAM_NAME == __FILE__

@@ -320,10 +320,8 @@ def sync_tree(mx, value):
         for item in vars(value).values():
             sync_tree(mx, item)
         return
-    try:
+    if isinstance(value, mx.array):
         mx.eval(value)
-    except Exception:
-        pass
 
 
 def quantize_float(value: float) -> float:
@@ -602,9 +600,8 @@ def bench_encodec(root: Path, inputs=None):
         install_deterministic_mx_random(mx)
         import encodec
 
-        # Encodec's custom LSTM kernel is GPU-only in mlx-examples.
-        # For CPU benchmarks/parity, disable LSTM layers in this tiny benchmark config.
-        num_lstm_layers = 0 if "cpu" in str(mx.default_device()).lower() else 1
+        # The upstream EnCodec LSTM uses a custom Metal kernel.
+        num_lstm_layers = 1 if mx.metal.is_available() and mx.default_device() == mx.gpu else 0
 
         cfg = types.SimpleNamespace(
             use_causal_conv=True,
@@ -1505,7 +1502,7 @@ def parse_args():
     parser.add_argument(
         "--device",
         choices=("cpu", "gpu"),
-        default="gpu",
+        default="cpu",
         help="Execution device for benchmark/parity run",
     )
     parser.add_argument("--warmup", type=int, default=0, help="Warmup iterations")
@@ -1542,10 +1539,10 @@ def main():
 
     import mlx.core as mx
 
-    if args.device == "cpu":
-        mx.set_default_device(mx.cpu)
-    else:
-        mx.set_default_device(mx.gpu)
+    device = getattr(mx, args.device)
+    if not mx.is_available(device):
+        raise RuntimeError(f"Python MLX does not support device {args.device}")
+    mx.set_default_device(device)
 
     np.random.seed(0)
     fn = BENCHES[args.model]

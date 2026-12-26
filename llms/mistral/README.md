@@ -13,7 +13,7 @@ Ruby/DSL port of `mlx-examples/llms/mistral`.
 Install Python dependencies used by conversion and tokenization bridges:
 
 ```bash
-pip install mlx torch numpy sentencepiece
+python3 -m pip install -r llms/requirements.txt
 ```
 
 ## Get Model

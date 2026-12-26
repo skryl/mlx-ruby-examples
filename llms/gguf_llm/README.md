@@ -14,7 +14,7 @@ Ruby/DSL port of `mlx-examples/llms/gguf_llm`.
 Install Python dependencies used by tokenizer and download bridges:
 
 ```bash
-pip install sentencepiece protobuf==3.20.2 huggingface_hub
+python3 -m pip install sentencepiece protobuf huggingface_hub
 ```
 
 ## Run

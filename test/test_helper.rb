@@ -10,11 +10,7 @@ module ModelScriptTestHelper
   def assert_model_script_passes(script_relative_path)
     assert_single_model_script_passes(script_relative_path)
 
-    no_dsl_path = File.join("no_dsl", script_relative_path)
-    absolute_no_dsl_path = File.expand_path(File.join(__dir__, "..", no_dsl_path))
-    if File.exist?(absolute_no_dsl_path)
-      assert_single_model_script_passes(no_dsl_path)
-    end
+    assert_single_model_script_passes(File.join("no_dsl", script_relative_path))
   end
 
   def assert_single_model_script_passes(script_relative_path)

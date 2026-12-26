@@ -1,6 +1,7 @@
 source "https://rubygems.org"
 
-gem "mlx", "0.30.7.3"
+gem "mlx", "0.33.0", git: "https://github.com/skryl/mlx-ruby.git",
+                     branch: "update/mlx-0.33.0", submodules: true
 gem "benchmark"
 gem "rake"
 
