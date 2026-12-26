@@ -1,15 +1,18 @@
 import json
 import sys
-import sentencepiece.sentencepiece_model_pb2 as model
-import tempfile
 
-payload = json.loads(sys.argv[1])
+import sentencepiece.sentencepiece_model_pb2 as model
+
+payload = json.load(sys.stdin)
 tokens = payload["tokens"]
 bos = int(payload["bos"])
 eos = int(payload["eos"])
 unk = int(payload["unk"])
 scores = payload.get("scores")
 token_types = payload.get("token_types")
+
+byte_tokens = {f"<0x{i:02X}>" for i in range(256)}
+has_bytes = byte_tokens.issubset(tokens)
 
 normalizer_spec = model.NormalizerSpec(
     name="identity",
@@ -29,7 +32,7 @@ trainer_spec = model.TrainerSpec(
     split_digits=True,
     allow_whitespace_only_pieces=True,
     vocabulary_output_piece_score=True,
-    byte_fallback=True,
+    byte_fallback=has_bytes,
     unk_id=unk,
     bos_id=bos,
     eos_id=eos,
@@ -44,12 +47,19 @@ m = model.ModelProto(trainer_spec=trainer_spec, normalizer_spec=normalizer_spec)
 
 for i, token in enumerate(tokens):
     score = scores[i] if scores else 0
-    token_type = token_types[i] if token_types else 0
+    if token_types is not None:
+        token_type = token_types[i]
+    elif i == unk:
+        token_type = model.ModelProto.SentencePiece.UNKNOWN
+    elif i in (bos, eos):
+        token_type = model.ModelProto.SentencePiece.CONTROL
+    elif has_bytes and token in byte_tokens:
+        token_type = model.ModelProto.SentencePiece.BYTE
+    else:
+        token_type = model.ModelProto.SentencePiece.NORMAL
     m.pieces.append(
         model.ModelProto.SentencePiece(piece=token, score=float(score), type=int(token_type))
     )
 
-tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".model")
-tmp.write(m.SerializeToString())
-tmp.close()
-print(tmp.name)
+with open(sys.argv[1], "wb") as output:
+    output.write(m.SerializeToString())

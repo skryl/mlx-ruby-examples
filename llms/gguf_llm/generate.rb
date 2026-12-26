@@ -3,7 +3,7 @@
 require "optparse"
 require "time"
 
-require_relative "models"
+require File.expand_path("models", File.dirname(__FILE__))
 
 module GGUFLLM
   module_function
@@ -26,7 +26,7 @@ module GGUFLLM
       tokens << token.item.to_i
       s = tokenizer.decode(tokens)
       chunk = s[skip..]
-      print(chunk, end: "", flush: true) unless chunk.nil?
+      ($stdout << chunk).flush unless chunk.nil?
       skip = s.length
 
       break if n + 1 >= max_tokens
@@ -34,9 +34,10 @@ module GGUFLLM
 
     tail = tokenizer.decode(tokens)
     chunk = tail[skip..]
-    print(chunk, flush: true) unless chunk.nil?
+    ($stdout << chunk).flush unless chunk.nil?
 
     gen_time = Time.now - start
+    puts
     puts "=" * 10
     if tokens.empty?
       puts "No tokens generated for this prompt"

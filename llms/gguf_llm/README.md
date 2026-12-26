@@ -46,7 +46,18 @@ ruby llms/gguf_llm/generate.rb \
 
 ## Test
 
+Run the model checks without weights.
+
 ```bash
 ruby llms/gguf_llm/test.rb
 ```
 
+
+
+After installing the tokenizer dependencies, run the local round-trip test.
+It writes a synthetic GGUF file with a vocabulary large enough to exercise
+the streaming metadata bridge and checks the text produced by both CLIs.
+
+```bash
+bundle exec ruby test/gguf_round_trip.rb
+```
