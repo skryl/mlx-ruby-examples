@@ -1,10 +1,10 @@
 # frozen_string_literal: true
 
-require_relative "audio"
-require_relative "decoding"
-require_relative "load_models"
-require_relative "timing"
-require_relative "tokenizer"
+require File.expand_path("audio", File.dirname(__FILE__))
+require File.expand_path("decoding", File.dirname(__FILE__))
+require File.expand_path("load_models", File.dirname(__FILE__))
+require File.expand_path("timing", File.dirname(__FILE__))
+require File.expand_path("tokenizer", File.dirname(__FILE__))
 
 module WhisperExample
   module Transcribe
@@ -62,88 +62,117 @@ module WhisperExample
       hallucination_silence_threshold: nil,
       **decode_options
     )
-      _ = compression_ratio_threshold
-      _ = logprob_threshold
-      _ = no_speech_threshold
-      _ = condition_on_previous_text
-      _ = initial_prompt
-      _ = prepend_punctuations
-      _ = append_punctuations
-      _ = clip_timestamps
-      _ = hallucination_silence_threshold
-
       dtype = decode_options.fetch(:fp16, true) ? MLX::Core.float16 : MLX::Core.float32
       model = ModelHolder.get_model(path_or_hf_repo, dtype)
-
-      mel = Audio.log_mel_spectrogram(audio, n_mels: model.dims.n_mels, padding: Audio::N_SAMPLES)
-      content_frames = [mel.shape[0] - Audio::N_FRAMES, 0].max
+      window = model.dims.n_audio_ctx * 2
+      mel = Audio.log_mel_spectrogram(audio, n_mels: model.dims.n_mels, padding: window * Audio::HOP_LENGTH)
+      content_frames = mel.shape[0] - window
+      intervals = clip_frames(clip_timestamps, content_frames)
       language = decode_options[:language]
+      if model.is_multilingual && language.nil? && !intervals.empty?
+        first = intervals.first.first
+        _, probs = model.detect_language(Audio.slice_axis(mel, 0, first, first + window).astype(dtype))
+        language = probs.max_by(&:last).first
+      end
 
-      if language.nil?
-        if !model.is_multilingual
-          language = "en"
-        else
-          mel_segment = Audio.pad_or_trim(mel, length: model.dims.n_audio_ctx * 2, axis: 0).astype(dtype)
-          _token, probs = model.detect_language(mel_segment)
-          language = probs.keys.max_by { |k| probs[k] } || "en"
+      tokenizer = TokenizerModule.for_model(model, language: language, task: decode_options.fetch(:task, "transcribe"))
+      language = tokenizer.language || "en"
+      temperatures = Array(temperature)
+      raise ArgumentError, "Provide at least one decoding temperature" if temperatures.empty?
+
+      segments = []
+      intervals.each do |start, stop|
+        prompt = initial_prompt ? tokenizer.encode(" " + initial_prompt.strip) : []
+        start.step(stop - 1, window) do |seek|
+          length = [window, stop - seek].min
+          chunk = Audio.slice_axis(mel, 0, seek, seek + length)
+          chunk = Audio.pad_or_trim(chunk, length: window, axis: 0).astype(dtype)
+          features = MLX::Core.squeeze(model.embed_audio(MLX::Core.expand_dims(chunk, 0)), 0)
+          result = nil
+          temperatures.each do |t|
+            kwargs = decode_options.merge(language: language, temperature: t, prompt: prompt)
+            kwargs.delete(:best_of) if t.zero?
+            result = model.decode(features, **kwargs)
+            repetitive = compression_ratio_threshold && result.compression_ratio > compression_ratio_threshold
+            uncertain = logprob_threshold && result.avg_logprob < logprob_threshold
+            silent = no_speech_threshold && result.no_speech_prob > no_speech_threshold
+            break if (silent && uncertain) || !(repetitive || uncertain)
+          end
+
+          if no_speech_threshold && result.no_speech_prob > no_speech_threshold
+            next unless logprob_threshold && result.avg_logprob > logprob_threshold
+          end
+
+          current = split_segments(result, tokenizer, seek, length)
+          if word_timestamps && !current.empty?
+            Timing.add_word_timestamps(
+              segments: current, model: model, tokenizer: tokenizer, mel: chunk, num_frames: length,
+              prepend_punctuations: prepend_punctuations, append_punctuations: append_punctuations,
+              last_speech_timestamp: get_end(segments) || 0.0
+            )
+            if hallucination_silence_threshold
+              current.reject! do |segment|
+                words = segment.fetch("words")
+                next false if words.empty?
+
+                gap = words.first.fetch("start") - (get_end(segments) || 0.0)
+                gap > hallucination_silence_threshold && words.first(8).all? { |word| word["probability"] < 0.15 }
+              end
+            end
+          end
+          current.each do |segment|
+            segment["id"] = segments.length
+            segments << segment
+            if verbose
+              puts "[#{format_timestamp(segment['start'])} --> #{format_timestamp(segment['end'])}] #{segment['text']}"
+            end
+          end
+          prompt = if condition_on_previous_text && result.temperature <= 0.5
+                     (prompt + current.flat_map { |segment| segment["tokens"] }).last(model.dims.n_text_ctx / 2)
+                   else
+                     []
+                   end
         end
       end
+      { "text" => segments.map { |segment| segment["text"] }.join, "segments" => segments, "language" => language }
+    end
 
-      task = decode_options.fetch(:task, "transcribe")
-      tokenizer = TokenizerModule.get_tokenizer(
-        model.is_multilingual,
-        num_languages: [model.num_languages, 1].max,
-        language: language,
-        task: task
-      )
+    def clip_frames(timestamps, count)
+      times = timestamps.is_a?(String) ? timestamps.split(",") : Array(timestamps)
+      frames = times.map { |value| (Float(value) * Audio::FRAMES_PER_SECOND).round.clamp(0, count) }
+      frames << 0 if frames.empty?
+      frames << count if frames.length.odd?
+      raise ArgumentError, "Clip times must be ordered" unless frames.each_cons(2).all? { |a, b| a <= b }
 
-      temps = temperature.is_a?(Array) ? temperature : [temperature]
-      decode_result = nil
-      temps.each do |t|
-        opts = Decoding::DecodingOptions.new(
-          task: task,
-          language: language,
-          temperature: t,
-          fp16: decode_options.fetch(:fp16, true),
-          without_timestamps: decode_options.fetch(:without_timestamps, false)
-        )
-        mel_segment = Audio.pad_or_trim(mel, length: model.dims.n_audio_ctx * 2, axis: 0).astype(dtype)
-        decode_result = model.decode(mel_segment, opts)
-        break
+      frames.each_slice(2).reject { |start, stop| start == stop }
+    end
+
+    def split_segments(result, tokenizer, seek, length)
+      offset = seek.to_f / Audio::FRAMES_PER_SECOND
+      duration = length.to_f / Audio::FRAMES_PER_SECOND
+      start = 0.0
+      pending = []
+      segments = []
+      # A timestamp closes the preceding text and starts the next span.
+      (result.tokens + [nil]).each do |id|
+        if id && id < tokenizer.timestamp_begin
+          pending << id if id < tokenizer.eot
+          next
+        end
+        finish = id ? ((id - tokenizer.timestamp_begin).to_f / Audio::TOKENS_PER_SECOND).clamp(start, duration) : duration
+        text = tokenizer.decode(pending)
+        if finish > start && !text.strip.empty?
+          segments << {
+            "seek" => seek, "start" => offset + start, "end" => offset + finish,
+            "tokens" => pending, "text" => text, "temperature" => result.temperature,
+            "avg_logprob" => result.avg_logprob, "compression_ratio" => result.compression_ratio,
+            "no_speech_prob" => result.no_speech_prob
+          }
+        end
+        start = finish
+        pending = []
       end
-
-      end_time = (Audio.pad_or_trim(mel, length: model.dims.n_audio_ctx * 2, axis: 0).shape[0] * Audio::HOP_LENGTH).to_f / Audio::SAMPLE_RATE
-      segment = {
-        "seek" => 0,
-        "start" => 0.0,
-        "end" => end_time,
-        "text" => decode_result.text,
-        "tokens" => decode_result.tokens,
-        "temperature" => decode_result.temperature,
-        "avg_logprob" => decode_result.avg_logprob,
-        "compression_ratio" => decode_result.compression_ratio,
-        "no_speech_prob" => decode_result.no_speech_prob
-      }
-
-      segments = [segment]
-      if word_timestamps
-        Timing.add_word_timestamps(
-          segments: segments,
-          model: model,
-          tokenizer: tokenizer,
-          mel: mel,
-          num_frames: [content_frames, mel.shape[0]].max,
-          last_speech_timestamp: 0.0
-        )
-      end
-
-      puts("[00:00.000 --> #{format_timestamp(segment['end'])}] #{segment['text']}") if verbose
-
-      {
-        "text" => " #{decode_result.text}",
-        "segments" => segments,
-        "language" => language
-      }
+      segments
     end
   end
 end

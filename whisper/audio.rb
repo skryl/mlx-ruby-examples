@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "open3"
+require "mlx"
 
 module WhisperExample
   module Audio
@@ -67,16 +68,47 @@ module WhisperExample
       waveform = waveform.astype(MLX::Core.float32)
       waveform = MLX::Core.pad(waveform, [[0, padding]]) if padding.positive?
 
-      # Lightweight mel-like feature extractor: frame energy expanded into n_mels bins.
-      total = waveform.shape[0]
-      frame_count = [total / HOP_LENGTH, 1].max
-      trimmed = slice_axis(waveform, 0, 0, frame_count * HOP_LENGTH)
-      frames = MLX::Core.reshape(trimmed, [frame_count, HOP_LENGTH])
-      energy = MLX::Core.mean(MLX::Core.abs(frames), 1)
-      mel_axis = MLX::Core.reshape(MLX::Core.arange(0, n_mels, 1, MLX::Core.float32), [1, n_mels])
-      mel = MLX::Core.multiply(MLX::Core.expand_dims(energy, 1), MLX::Core.add(1.0, MLX::Core.divide(mel_axis, n_mels.to_f)))
-      mel = MLX::Core.log10(MLX::Core.add(mel, 1e-5))
-      mel
+      raise ArgumentError, "Expected a mono waveform" unless waveform.ndim == 1
+
+      # Center the periodic Hann window with reflection padding. The final
+      # partial frame is discarded to match Whisper's 100 frames per second.
+      count = [waveform.shape[0] / HOP_LENGTH, 1].max
+      half = N_FFT / 2
+      waveform = pad_or_trim(waveform, length: half + 1) if waveform.shape[0] <= half
+      last = waveform.shape[0] - 1
+      prefix = MLX::Core.arange(half, 0, -1, MLX::Core.int32)
+      suffix = MLX::Core.arange(last - 1, last - half - 1, -1, MLX::Core.int32)
+      centered = MLX::Core.concatenate([MLX::Core.take(waveform, prefix), waveform, MLX::Core.take(waveform, suffix)])
+      frames = MLX::Core.as_strided(centered, [count, N_FFT], [HOP_LENGTH, 1])
+      window = MLX::Core.array(Array.new(N_FFT) { |i| 0.5 - 0.5 * Math.cos(2 * Math::PI * i / N_FFT) })
+      powers = MLX::Core.rfft(frames * window).abs.square
+      mel = MLX::Core.matmul(powers, mel_filters(n_mels).T)
+      log_spec = MLX::Core.log10(MLX::Core.maximum(mel, 1e-10))
+      (MLX::Core.maximum(log_spec, log_spec.max - 8.0) + 4.0) / 4.0
+    end
+
+    # Slaney-normalized triangles. Computing the small bank locally keeps
+    # synthetic dimensions usable without installing librosa or Python.
+    def mel_filters(n_mels)
+      raise ArgumentError, "n_mels must be positive" unless n_mels.positive?
+
+      @filters ||= {}
+      @filters[n_mels] ||= begin
+        log_step = Math.log(6.4) / 27
+        max_mel = 15 + Math.log(SAMPLE_RATE / 2000.0) / log_step
+        boundaries = Array.new(n_mels + 2) do |idx|
+          mel = idx * max_mel / (n_mels + 1)
+          mel < 15 ? (200.0 / 3 * mel) : 1000 * Math.exp(log_step * (mel - 15))
+        end
+        filters = boundaries.each_cons(3).map do |left, center, right|
+          Array.new(N_FFT / 2 + 1) do |i|
+            hz = i * SAMPLE_RATE.to_f / N_FFT
+            height = [(hz - left) / (center - left), (right - hz) / (right - center)].min
+            [height, 0.0].max * 2 / (right - left)
+          end
+        end
+        MLX::Core.array(filters, MLX::Core.float32)
+      end
     end
 
     def common_ffmpeg_tail(sr)

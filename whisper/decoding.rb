@@ -2,8 +2,8 @@
 
 require "zlib"
 
-require_relative "audio"
-require_relative "tokenizer"
+require File.expand_path("audio", File.dirname(__FILE__))
+require File.expand_path("tokenizer", File.dirname(__FILE__))
 
 module WhisperExample
   module Decoding
@@ -11,8 +11,6 @@ module WhisperExample
 
     def compression_ratio(text)
       bytes = text.to_s.encode("UTF-8")
-      return 1.0 if bytes.empty?
-
       bytes.bytesize.to_f / [Zlib.deflate(bytes).bytesize, 1].max
     end
 
@@ -102,126 +100,195 @@ module WhisperExample
       end
     end
 
+    # Both language detection and decoding accept unbatched or batched mels,
+    # as well as features already computed by the acoustic encoder.
+    def encode(model, mel)
+      batch = mel.ndim == 2 ? MLX::Core.expand_dims(mel, 0) : mel
+      return batch if batch.shape.last(2) == [model.dims.n_audio_ctx, model.dims.n_audio_state]
+
+      model.embed_audio(batch)
+    end
+
     def detect_language(model, mel, tokenizer: nil)
-      tokenizer ||= TokenizerModule.get_tokenizer(
-        model.is_multilingual,
-        num_languages: [model.num_languages, 1].max,
-        language: "en",
-        task: "transcribe"
-      )
+      tokenizer ||= TokenizerModule.for_model(model)
+      raise ArgumentError, "Language detection requires a multilingual model" unless tokenizer.language
 
-      single = mel.shape.length == 2
-      mel_batch = single ? MLX::Core.expand_dims(mel, 0) : mel
-
-      unless mel_batch.shape[1] == model.dims.n_audio_ctx && mel_batch.shape[2] == model.dims.n_audio_state
-        mel_batch = model.encoder.call(mel_batch)
+      features = encode(model, mel)
+      starts = MLX::Core.full([features.shape[0], 1], tokenizer.sot, MLX::Core.int32)
+      logits = MLX::Core.squeeze(model.logits(starts, features), 1).astype(MLX::Core.float32)
+      ids = MLX::Core.array(tokenizer.all_language_tokens, MLX::Core.int32)
+      language_logits = MLX::Core.take(logits, ids, -1)
+      tokens = MLX::Core.take(ids, MLX::Core.argmax(language_logits, -1))
+      probabilities = MLX::Core.softmax(language_logits, -1).to_a.map do |row|
+        tokenizer.all_language_codes.zip(row).to_h
       end
-
-      n_audio = mel_batch.shape[0]
-      language_codes = tokenizer.all_language_codes
-      language_tokens = tokenizer.all_language_tokens
-
-      chosen_lang = tokenizer.language || language_codes.first || "en"
-      chosen_tok = tokenizer.to_language_token(chosen_lang) rescue (language_tokens.first || tokenizer.sot)
-
-      probs = language_codes.each_with_object({}) { |code, out| out[code] = 1.0 / [language_codes.length, 1].max }
-      probs[chosen_lang] = 0.9 if probs.key?(chosen_lang)
-
-      lang_tokens = MLX::Core.full([n_audio], chosen_tok, MLX::Core.int32)
-      lang_probs = Array.new(n_audio) { probs.dup }
-
-      if single
-        [lang_tokens[0], lang_probs[0]]
-      else
-        [lang_tokens, lang_probs]
-      end
+      mel.ndim == 2 ? [tokens[0], probabilities[0]] : [tokens, probabilities]
     end
 
     def decode(model, mel, options = nil, **kwargs)
-      opts = if options.is_a?(DecodingOptions)
-               options
-             elsif options.is_a?(Hash)
-               DecodingOptions.new(**options.merge(kwargs))
-             else
-               DecodingOptions.new(**kwargs)
-             end
+      opts = options.is_a?(DecodingOptions) ? options : DecodingOptions.new(**(options || {}).merge(kwargs))
+      validate_options(opts)
 
-      language = opts.language || "en"
-      tokenizer = TokenizerModule.get_tokenizer(
-        model.is_multilingual,
-        num_languages: [model.num_languages, 1].max,
-        language: language,
-        task: opts.task
-      )
+      features = encode(model, mel.astype(opts.fp16 ? MLX::Core.float16 : MLX::Core.float32))
+      if opts.task == "lang_id" || (model.is_multilingual && !opts.language)
+        detected, probabilities = detect_language(model, features)
+      end
+      results = Array.new(features.shape[0]) do |i|
+        language_probs = probabilities&.fetch(i)
+        language = language_probs ? language_probs.max_by(&:last).first : (opts.language || "en")
+        if opts.task == "lang_id"
+          DecodingResult.new(audio_features: features[i], language: language, language_probs: language_probs,
+                             tokens: [detected[i].item])
+        else
+          tokenizer = TokenizerModule.for_model(model, language: language, task: opts.task)
+          sampler = Sampler.new(model, tokenizer, opts)
+          candidates = Array.new(opts.best_of || 1) { sampler.sample(features[i], language_probs) }
+          candidates.max_by do |result|
+            length = result.tokens.size + 1
+            penalty = opts.length_penalty ? ((5.0 + length) / 6.0)**opts.length_penalty : length
+            result.avg_logprob * length / penalty
+          end
+        end
+      end
+      mel.ndim == 2 ? results.first : results
+    end
 
-      single = mel.shape.length == 2
-      mel_batch = single ? MLX::Core.expand_dims(mel, 0) : mel
+    def validate_options(options)
+      raise ArgumentError, "Unsupported task" unless %w[transcribe translate lang_id].include?(options.task)
+      raise ArgumentError, "Temperature cannot be negative" if options.temperature.negative?
+      raise ArgumentError, "sample_len must be positive" if options.sample_len && !options.sample_len.positive?
+      raise ArgumentError, "Whisper does not implement beam search" if options.beam_size || options.patience
+      if options.best_of && (!options.best_of.positive? || options.temperature.zero?)
+        raise ArgumentError, "best_of requires a positive sample count and temperature"
+      end
+      if options.length_penalty && !options.length_penalty.between?(0, 1)
+        raise ArgumentError, "length_penalty must be between 0 and 1"
+      end
+    end
 
-      audio_features = if mel_batch.shape[1] == model.dims.n_audio_ctx && mel_batch.shape[2] == model.dims.n_audio_state
-                         mel_batch
-                       else
-                         model.encoder.call(mel_batch)
-                       end
+    class Sampler
+      def initialize(model, tokenizer, options)
+        @model = model
+        @tokenizer = tokenizer
+        @options = options
+        @size = model.dims.n_vocab
+        @context = model.dims.n_text_ctx
+        @sample_len = options.sample_len || @context / 2
+        @initial = initial_tokens
+        @ids = MLX::Core.arange(0, @size, 1, MLX::Core.int32)
+        @suppress = suppression_mask
+        @blank = mask_for(tokenizer.encode(" ") + [tokenizer.eot]) if options.suppress_blank
+      end
 
-      if opts.task == "lang_id"
-        token, probs = detect_language(model, mel_batch, tokenizer: tokenizer)
-        return DecodingResult.new(
-          audio_features: single ? MLX::Core.squeeze(audio_features, 0) : audio_features,
-          language: probs.keys.max_by { |k| probs[k] rescue 0.0 } || language,
-          language_probs: probs,
-          tokens: [token.to_i],
-          text: "",
-          avg_logprob: -0.1,
-          no_speech_prob: 0.0,
-          temperature: opts.temperature,
-          compression_ratio: 1.0
+      def sample(features, language_probs)
+        tokens = []
+        cache = nil
+        audio = MLX::Core.expand_dims(features, 0)
+        input = MLX::Core.array([@initial], MLX::Core.int32)
+        total = 0.0
+        no_speech_prob = nil
+        [@sample_len, @context - @initial.size + 1].min.times do
+          logits, cache, = @model.decoder.call(input, audio, kv_cache: cache)
+          if tokens.empty?
+            start = logits[0, @initial.index(@tokenizer.sot)].astype(MLX::Core.float32)
+            no_speech_prob = MLX::Core.softmax(start, -1)[@tokenizer.no_speech].item
+          end
+
+          scores = logits[0, logits.shape[1] - 1].astype(MLX::Core.float32) + @suppress
+          scores = scores + @blank if tokens.empty? && @blank
+          scores = apply_timestamp_rules(scores, tokens) if @tokenizer.timestamp_begin < @size
+          choice = if @options.temperature.zero?
+                     MLX::Core.argmax(scores)
+                   else
+                     MLX::Core.categorical(scores / @options.temperature)
+                   end
+          logprob = MLX::Core.take(scores, choice) - MLX::Core.logsumexp(scores)
+          MLX::Core.eval(choice, logprob)
+          raise ArgumentError, "All Whisper token scores are masked or nonfinite" unless logprob.item.finite?
+
+          total += logprob.item
+          id = choice.item
+          break if id == @tokenizer.eot
+
+          tokens << id
+          input = MLX::Core.reshape(choice.astype(MLX::Core.int32), [1, 1])
+        end
+        text = @tokenizer.decode(tokens.select { |id| id < @tokenizer.eot }).strip
+        DecodingResult.new(
+          audio_features: features, language: @tokenizer.language || "en", language_probs: language_probs,
+          tokens: tokens, text: text, avg_logprob: total / (tokens.size + 1), no_speech_prob: no_speech_prob,
+          temperature: @options.temperature, compression_ratio: Decoding.compression_ratio(text)
         )
       end
 
-      vocab_size = model.dims.n_vocab
-      initial_tokens = opts.without_timestamps ? tokenizer.sot_sequence_including_notimestamps.dup : tokenizer.sot_sequence.dup
-      tokens = sanitize_prompt_tokens(initial_tokens, vocab_size)
+      private
 
-      kv_cache = nil
-      sample_len = opts.sample_len || (model.dims.n_text_ctx / 2)
-      input_tokens = MLX::Core.array([tokens], MLX::Core.int32)
+      def initial_tokens
+        start = @options.without_timestamps ? @tokenizer.sot_sequence_including_notimestamps : @tokenizer.sot_sequence
+        prefix = encode_prompt(@options.prefix).last([@context / 2 - @sample_len, 0].max)
+        prompt = encode_prompt(@options.prompt).last([@context / 2 - 1, 0].max)
+        prompt.unshift(@tokenizer.sot_prev) unless prompt.empty?
+        initial = prompt + start + prefix
+        raise ArgumentError, "Whisper prompt exceeds context length" if initial.size > @context
 
-      sample_len.times do
-        logits, kv_cache, = model.decoder.call(input_tokens, audio_features, kv_cache: kv_cache)
-        last_idx = logits.shape[1] - 1
-        last_logits = MLX::Core.squeeze(MLX::Core.take(logits, MLX::Core.array([last_idx], MLX::Core.int32), 1), 1)
-        next_token = if opts.temperature.to_f <= 0.0
-                       MLX::Core.argmax(last_logits, -1)
-                     else
-                       MLX::Core.categorical(last_logits)
-                     end
-        token_id = next_token.to_a[0].to_i
-        tokens << token_id
-        input_tokens = MLX::Core.expand_dims(next_token.astype(MLX::Core.int32), 1)
-        break if token_id == tokenizer.eot
+        initial
       end
 
-      text_tokens = tokens.select { |t| t.positive? && t < TokenizerModule::Tokenizer::BASE_VOCAB }
-      text = tokenizer.decode(text_tokens)
+      def encode_prompt(text)
+        text.is_a?(String) ? @tokenizer.encode(" " + text.strip) : Array(text)
+      end
 
-      DecodingResult.new(
-        audio_features: single ? MLX::Core.squeeze(audio_features, 0) : audio_features,
-        language: language,
-        language_probs: { language => 1.0 },
-        tokens: tokens,
-        text: text,
-        avg_logprob: -0.1,
-        no_speech_prob: 0.0,
-        temperature: opts.temperature,
-        compression_ratio: compression_ratio(text)
-      )
-    end
+      def mask_for(ids)
+        values = Array.new(@size, 0.0)
+        ids.each { |id| values[id] = -Float::INFINITY if id.between?(0, @size - 1) }
+        MLX::Core.array(values, MLX::Core.float32)
+      end
 
-    def sanitize_prompt_tokens(tokens, vocab_size)
-      safe = tokens.map(&:to_i).select { |t| t >= 0 && t < vocab_size }
-      return safe unless safe.empty?
+      def suppression_mask
+        suppress = @options.suppress_tokens
+        ids = suppress.is_a?(String) ? suppress.split(",").map { |s| Integer(s) } : Array(suppress).dup
+        ids.concat(@tokenizer.non_speech_tokens) if ids.delete(-1)
+        ids.concat([@tokenizer.transcribe, @tokenizer.translate, @tokenizer.sot, @tokenizer.sot_prev,
+                    @tokenizer.sot_lm, @tokenizer.no_speech, @tokenizer.no_timestamps])
+        mask_for(ids)
+      end
 
-      [0]
+      def apply_timestamp_rules(scores, generated)
+        first = @tokenizer.timestamp_begin
+        timestamp = MLX::Core.greater_equal(@ids, first)
+        return MLX::Core.where(timestamp, -Float::INFINITY, scores) if @options.without_timestamps
+
+        if generated.empty?
+          scores = MLX::Core.where(timestamp, scores, -Float::INFINITY)
+          if @options.max_initial_timestamp
+            latest = first + (@options.max_initial_timestamp * Audio::TOKENS_PER_SECOND).round
+            scores = MLX::Core.where(MLX::Core.greater(@ids, latest), -Float::INFINITY, scores)
+          end
+          return scores
+        end
+
+        # Timestamp pairs delimit segments. Once a pair is closed, the next
+        # token must be text, and each segment must have a positive duration.
+        last_timestamp = generated.reverse_each.find { |id| id >= first }
+        if generated.last >= first
+          if generated.length < 2 || generated[-2] >= first
+            return MLX::Core.where(timestamp, -Float::INFINITY, scores)
+          end
+          scores = MLX::Core.where(MLX::Core.less(@ids, @tokenizer.eot), -Float::INFINITY, scores)
+        elsif last_timestamp
+          last_timestamp += 1
+        end
+        if last_timestamp
+          earlier = MLX::Core.logical_and(timestamp, MLX::Core.less(@ids, last_timestamp))
+          scores = MLX::Core.where(earlier, -Float::INFINITY, scores)
+        end
+
+        # Compare combined timestamp probability with the most likely text token.
+        mass = MLX::Core.logsumexp(MLX::Core.slice(scores, [first], [@size]))
+        best_text = MLX::Core.slice(scores, [0], [first]).max
+        force_time = MLX::Core.logical_and(MLX::Core.greater(mass, best_text), MLX::Core.less(@ids, first))
+        MLX::Core.where(force_time, -Float::INFINITY, scores)
+      end
     end
   end
 end

@@ -59,9 +59,17 @@ if $PROGRAM_NAME == __FILE__
     raise "Audio feature shape mismatch: #{audio_features.shape.inspect}"
   end
 
-  lang_token, lang_probs = model.detect_language(MLX::Core.squeeze(mels, 0))
+  # With past keys the mask starts at the query offset, including for chunks.
+  _, cache, = model.decoder.call(tokens[0..0, 0..2], audio_features)
+  tail, = model.decoder.call(tokens[0..0, 3..4], audio_features, kv_cache: cache)
+  raise "Cached logits differ" unless MLX::Core.allclose(tail, logits[0..0, 3..4], atol: 1e-5, rtol: 1e-4)
+
+  synthetic = WhisperExample::TokenizerModule.get_tokenizer(true, num_languages: 3, vocab_size: dims.n_vocab)
+  lang_token, lang_probs = model.detect_language(MLX::Core.squeeze(mels, 0), tokenizer: synthetic)
   MLX::Core.eval(lang_token)
-  raise "Language probabilities should be a Hash" unless lang_probs.is_a?(Hash)
+  raise "Language probabilities should sum to 1" unless (lang_probs.values.sum - 1.0).abs < 1e-5
+  best = lang_probs.max_by(&:last).first
+  raise "Language ID mismatch" unless lang_token.item == synthetic.to_language_token(best)
 
   decoded = model.decode(
     MLX::Core.squeeze(mels, 0),
@@ -69,6 +77,7 @@ if $PROGRAM_NAME == __FILE__
     language: "en",
     temperature: 0.0,
     sample_len: 8,
+    without_timestamps: true,
     fp16: false
   )
   raise "Decoded token sequence is empty" if decoded.tokens.empty?
@@ -83,12 +92,11 @@ if $PROGRAM_NAME == __FILE__
   raise "Mel feature rank mismatch" unless mel.shape.length == 2
   raise "Mel bins mismatch" unless mel.shape[1] == dims.n_mels
 
-  tokenizer = WhisperExample::TokenizerModule.get_tokenizer(
-    true,
-    num_languages: 3,
-    language: "en",
-    task: "transcribe"
-  )
+  raise "Decoded probability missing" unless decoded.no_speech_prob.between?(0, 1) && decoded.avg_logprob.finite?
+  batch = model.decode(MLX::Core.concatenate([mels, mels], 0), sample_len: 3, fp16: false, temperature: 0.3)
+  raise "Batched decoding mismatch" unless batch.size == 2 && batch.all? { |item| item.tokens.size <= 3 }
+
+  tokenizer = WhisperExample::TokenizerModule.for_model(model)
   segments = [{ "start" => 0.0, "end" => 1.0, "tokens" => [10, 11, 12], "text" => "abc" }]
   WhisperExample::Timing.add_word_timestamps(
     segments: segments,
@@ -104,7 +112,15 @@ if $PROGRAM_NAME == __FILE__
     config = dims.to_h.merge("model_type" => "whisper")
     File.binwrite(File.join(dir, "config.json"), JSON.pretty_generate(config))
 
+    begin
+      WhisperExample::LoadModels.load_model(dir)
+      raise "Missing model weights were accepted"
+    rescue Errno::ENOENT
+      # Checkpoint loading must never silently use random parameters.
+    end
+    model.save_weights(File.join(dir, "model.safetensors"))
     loaded = WhisperExample::LoadModels.load_model(dir, dtype: MLX::Core.float32)
+    raise "Loaded logits differ" unless MLX::Core.allclose(loaded.call(mels, tokens), logits)
     raise "Loaded model dims mismatch" unless loaded.dims.n_mels == dims.n_mels
 
     transcribed = WhisperExample.transcribe(
@@ -113,12 +129,17 @@ if $PROGRAM_NAME == __FILE__
       verbose: false,
       language: "en",
       fp16: false,
-      word_timestamps: true
+      word_timestamps: true, without_timestamps: true, temperature: 0.0,
+      clip_timestamps: "0.00,0.25,0.45,0.65", sample_len: 4,
+      suppress_tokens: (0...dims.n_vocab).to_a - [97], no_speech_threshold: nil
     )
 
     raise "Transcribe result missing text" unless transcribed["text"].is_a?(String)
     raise "Transcribe result missing segments" unless transcribed["segments"].is_a?(Array)
     raise "Transcribe result missing language" unless transcribed["language"].is_a?(String)
+
+    raise "Clip ranges were ignored" unless transcribed["segments"].map { |seg| seg["seek"] } == [0, 45]
+    raise "Clip duration mismatch" unless transcribed["segments"].last.fetch("end") <= 0.65 + 1e-8
 
     out_dir = File.join(dir, "out")
     Dir.mkdir(out_dir)

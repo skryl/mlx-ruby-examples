@@ -4,8 +4,9 @@ require "json"
 require "optparse"
 require "open3"
 require "pathname"
+require "tmpdir"
 
-require_relative "load_models"
+require File.expand_path("load_models", File.dirname(__FILE__))
 
 module WhisperExample
   module Convert
@@ -65,14 +66,29 @@ module WhisperExample
       end
     end
 
-    def cast_dtype(weights, dtype)
-      type = case dtype
-             when "float16" then MLX::Core.float16
-             when "float32" then MLX::Core.float32
-             else
-               raise ArgumentError, "dtype must be float16 or float32"
-             end
-      weights.transform_values { |v| v.astype(type) }
+    HF_LAYERS = {
+      "layers" => "blocks", "self_attn" => "attn", "self_attn_layer_norm" => "attn_ln",
+      "encoder_attn" => "cross_attn", "encoder_attn_layer_norm" => "cross_attn_ln",
+      "final_layer_norm" => "mlp_ln", "fc1" => "mlp1", "fc2" => "mlp2",
+      "q_proj" => "query", "k_proj" => "key", "v_proj" => "value", "out_proj" => "out",
+      "embed_tokens" => "token_embedding"
+    }.freeze
+
+    def convert_weights(weights, type, torch_layout:)
+      weights.each_with_object({}) do |(key, value), converted|
+        key = key.to_s.delete_prefix("model.")
+        next if %w[proj_out.weight encoder.embed_positions.weight encoder.positional_embedding].include?(key)
+
+        key = key.split(".").map { |part| HF_LAYERS.fetch(part, part) }.join(".")
+        key = key.sub("decoder.embed_positions.weight", "decoder.positional_embedding")
+                 .sub("encoder.layer_norm.", "encoder.ln_post.")
+                 .sub("decoder.layer_norm.", "decoder.ln.")
+                 .sub(".mlp.0.", ".mlp1.").sub(".mlp.2.", ".mlp2.")
+        if torch_layout && key.match?(/\Aencoder\.conv[12]\.weight\z/)
+          value = MLX::Core.transpose(value, [0, 2, 1])
+        end
+        converted[key] = value.astype(key == "alignment_heads" ? MLX::Core.int32 : type)
+      end
     end
 
     def extract_torch_bin(bin_path, out_npz, python_bin: ENV.fetch("PYTHON_BIN", "python3"))
@@ -82,38 +98,57 @@ module WhisperExample
       Pathname.new(stdout.strip)
     end
 
-    def convert(name_or_path, mlx_path:, dtype: "float16", python_bin: ENV.fetch("PYTHON_BIN", "python3"))
+    def read_source(source_path, python_bin)
+      if source_path.file? && source_path.extname == ".pt"
+        return Dir.mktmpdir("whisper-pt") do |tmp|
+          weights = extract_torch_bin(source_path, File.join(tmp, "model.npz"), python_bin: python_bin)
+          [JSON.parse(File.read(File.join(tmp, "config.json"))), MLX::Core.load(weights.to_s), true]
+        end
+      end
+
+      config = JSON.parse(source_path.join("config.json").binread)
+      names = %w[model.safetensors weights.safetensors weights.npz pytorch_model.bin]
+      file = names.map { |name| source_path.join(name) }.find(&:file?)
+      raise Errno::ENOENT, "No weights found in #{source_path}" unless file
+
+      if file.extname == ".bin"
+        return Dir.mktmpdir("whisper-bin") do |tmp|
+          weights = extract_torch_bin(file, File.join(tmp, "model.npz"), python_bin: python_bin)
+          [config, MLX::Core.load(weights.to_s), true]
+        end
+      end
+      [config, MLX::Core.load(file.to_s), config.key?("num_mel_bins")]
+    end
+
+    def convert(name_or_path, mlx_path:, dtype: "float16", python_bin: ENV.fetch("PYTHON_BIN", "python3"),
+                quantize: false, group_size: 64, bits: 4)
+      type = { "float16" => MLX::Core.float16, "float32" => MLX::Core.float32 }.fetch(dtype)
       source = normalize_repo(name_or_path)
       source_path = Pathname.new(source)
       source_path = LoadModels.snapshot_download(source, python_bin: python_bin) unless source_path.exist?
 
-      config_file = source_path.join("config.json")
-      config = config_file.exist? ? JSON.parse(File.binread(config_file)) : {}
-      dims_config = hf_to_dims_config(config)
-      dims_config["model_type"] = "whisper"
+      config, weights, torch_layout = read_source(source_path, python_bin)
+      raise ArgumentError, "The source is already quantized" if config["quantization"]
 
-      weights_file = [
-        source_path.join("weights.npz"),
-        source_path.join("model.safetensors"),
-        source_path.join("weights.safetensors"),
-        source_path.join("pytorch_model.bin")
-      ].find(&:exist?)
-      raise "No weights found in #{source_path}" if weights_file.nil?
+      dims = hf_to_dims_config(config)
+      model = Whisper.new(ModelDimensions.from_hash(dims), dtype: type)
+      converted = convert_weights(weights, type, torch_layout: torch_layout)
+      heads = converted.delete("alignment_heads")
+      model.set_alignment_heads(heads) if heads
+      model.load_weights(converted)
+      if quantize
+        MLX::NN.quantize(model, group_size: group_size, bits: bits)
+        dims["quantization"] = { group_size: group_size, bits: bits }
+      end
 
       out_dir = Pathname.new(mlx_path)
       out_dir.mkpath
-
-      npz_file = if weights_file.extname == ".bin"
-                   extract_torch_bin(weights_file, out_dir.join("weights.npz"), python_bin: python_bin)
-                 else
-                   weights = MLX::Core.load(weights_file.to_s).to_a.each_with_object({}) { |(k, v), out| out[k.to_s] = v }
-                   weights = cast_dtype(weights, dtype)
-                   MLX::Core.savez(out_dir.join("weights.npz").to_s, **weights)
-                   out_dir.join("weights.npz")
-                 end
-
-      File.binwrite(out_dir.join("config.json"), JSON.pretty_generate(dims_config) + "\n")
-      puts "Saved config and weights to #{out_dir} (#{npz_file.basename})"
+      result = MLX::Utils.tree_flatten(model.parameters, destination: {})
+      result["alignment_heads"] = model.alignment_heads
+      MLX::Core.savez(out_dir.join("weights.npz").to_s, **result)
+      dims["model_type"] = "whisper"
+      File.binwrite(out_dir.join("config.json"), JSON.pretty_generate(dims) + "\n")
+      puts "Saved config and weights to #{out_dir} (weights.npz)"
       out_dir
     end
   end
@@ -133,6 +168,9 @@ if $PROGRAM_NAME == __FILE__
     opts.on("--mlx-path DIR", String, "Output directory") { |v| options[:mlx_path] = v }
     opts.on("--dtype TYPE", String, "float16|float32") { |v| options[:dtype] = v }
     opts.on("--python-bin BIN", String, "Python executable for bridge scripts") { |v| options[:python_bin] = v }
+    opts.on("-q", "--quantize", "Quantize linear and embedding weights") { options[:quantize] = true }
+    opts.on("--q-group-size N", Integer, "Quantization group size") { |v| options[:group_size] = v }
+    opts.on("--q-bits N", Integer, "Quantization bit width") { |v| options[:bits] = v }
     opts.on("--list-models", "Print supported aliases") do
       puts WhisperExample::Convert.available_models.join("\n")
       exit 0
@@ -140,10 +178,6 @@ if $PROGRAM_NAME == __FILE__
   end
   parser.parse!
 
-  WhisperExample::Convert.convert(
-    options[:torch_name_or_path],
-    mlx_path: options[:mlx_path],
-    dtype: options[:dtype],
-    python_bin: options[:python_bin]
-  )
+  source = options.delete(:torch_name_or_path)
+  WhisperExample::Convert.convert(source, **options)
 end

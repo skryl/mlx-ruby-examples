@@ -61,12 +61,7 @@ if $PROGRAM_NAME == __FILE__
 
   options[:models].each do |name|
     model_path = "mlx-community/whisper-#{name}"
-    begin
-      model = WhisperExample::LoadModels.load_model(model_path, dtype: MLX::Core.float16)
-    rescue StandardError
-      dims = WhisperExample::ModelDimensions.new
-      model = WhisperExample::Whisper.new(dims, dtype: MLX::Core.float16)
-    end
+    model = WhisperExample::LoadModels.load_model(model_path, dtype: MLX::Core.float16)
 
     mels = MLX::Core.expand_dims(WhisperExample::Benchmark.feats(n_mels: model.dims.n_mels), 0).astype(MLX::Core.float16)
     tokens = MLX::Core.array([[50_300, 100, 120, 130]], MLX::Core.int32)

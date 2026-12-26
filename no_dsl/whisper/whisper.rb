@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
-require "base64"
-require "zlib"
+require_relative "alignment_heads"
 
 require "mlx"
 
@@ -100,11 +99,6 @@ module WhisperExample
     def slice_time(x, start_idx, end_idx)
       MLX::Core.slice(x, [0, start_idx, 0], [x.shape[0], end_idx, x.shape[2]])
     end
-
-    def downsample_2x(x)
-      idx = MLX::Core.array((0...x.shape[1]).step(2).to_a, MLX::Core.int32)
-      MLX::Core.take(x, idx, 1)
-    end
   end
 
   class MultiHeadAttention < MLX::NN::Module
@@ -142,15 +136,15 @@ module WhisperExample
       n_batch, n_ctx, n_state = q.shape
       n_k = k.shape[1]
       head_dim = n_state / @n_head
-      scale = head_dim**-0.5
+      scale = head_dim**-0.25
 
       q = MLX::Core.transpose(MLX::Core.reshape(q, [n_batch, n_ctx, @n_head, head_dim]), [0, 2, 1, 3])
       k = MLX::Core.transpose(MLX::Core.reshape(k, [n_batch, n_k, @n_head, head_dim]), [0, 2, 3, 1])
       v = MLX::Core.transpose(MLX::Core.reshape(v, [n_batch, n_k, @n_head, head_dim]), [0, 2, 1, 3])
 
-      qk = MLX::Core.multiply(MLX::Core.matmul(q, k), scale)
+      qk = MLX::Core.matmul(q * scale, k * scale)
       unless mask.nil?
-        m = MLX::Core.slice(mask, [0, 0], [n_ctx, n_k])
+        m = MLX::Core.slice(mask, [n_k - n_ctx, 0], [n_k, n_k]).astype(qk.dtype)
         qk = MLX::Core.add(qk, m)
       end
 
@@ -197,16 +191,15 @@ module WhisperExample
     def initialize(n_mels, n_ctx, n_state, n_head, n_layer, dtype: MLX::Core.float16)
       super()
       @n_ctx = n_ctx
-      self.conv1 = MLX::NN::Linear.new(n_mels, n_state)
-      self.conv2 = MLX::NN::Linear.new(n_state, n_state)
-      self.positional_embedding = ModelOps.sinusoids(n_ctx, n_state).astype(dtype)
+      self.conv1 = MLX::NN::Conv1d.new(n_mels, n_state, 3, padding: 1)
+      self.conv2 = MLX::NN::Conv1d.new(n_state, n_state, 3, stride: 2, padding: 1)
+      @positional_embedding = ModelOps.sinusoids(n_ctx, n_state).astype(dtype)
       self.blocks = Array.new(n_layer) { ResidualAttentionBlock.new(n_state, n_head) }
       self.ln_post = MLX::NN::LayerNorm.new(n_state)
     end
 
     def call(x)
       h = MLX::NN.gelu(conv1.call(x))
-      h = ModelOps.downsample_2x(h)
       h = MLX::NN.gelu(conv2.call(h))
 
       if h.shape[1] > @n_ctx
@@ -215,7 +208,7 @@ module WhisperExample
         h = MLX::Core.pad(h, [[0, 0], [0, @n_ctx - h.shape[1]], [0, 0]])
       end
 
-      h = MLX::Core.add(h, MLX::Core.expand_dims(positional_embedding, 0))
+      h = MLX::Core.add(h, MLX::Core.expand_dims(@positional_embedding, 0))
       blocks.each { |block| h, = block.call(h) }
       ln_post.call(h)
     end
@@ -229,31 +222,27 @@ module WhisperExample
       self.positional_embedding = MLX::Core.zeros([n_ctx, n_state], dtype)
       self.blocks = Array.new(n_layer) { ResidualAttentionBlock.new(n_state, n_head, cross_attention: true) }
       self.ln = MLX::NN::LayerNorm.new(n_state)
-      self.output_proj = MLX::NN::Linear.new(n_state, n_vocab, bias: false)
-      self.mask = ModelOps.create_additive_causal_mask(n_ctx).astype(dtype)
+      @mask = ModelOps.create_additive_causal_mask(n_ctx).astype(dtype)
     end
 
     def call(x, xa, kv_cache: nil)
       validate_token_ids!(x)
 
-      offset = if kv_cache && !kv_cache.empty? && !kv_cache[0].nil? && !kv_cache[0][0].nil? && !kv_cache[0][0][0].nil?
-                 kv_cache[0][0][0].shape[1]
-               else
-                 0
-               end
-
+      offset = kv_cache&.dig(0, 0, 0)&.shape&.fetch(1) || 0
       seq_len = x.shape[1]
+      raise ArgumentError, "Decoder context exceeds #{@n_ctx} tokens" if offset + seq_len > @n_ctx
+
       pos = MLX::Core.slice(positional_embedding, [offset, 0], [offset + seq_len, positional_embedding.shape[1]])
       h = MLX::Core.add(token_embedding.call(x), pos)
 
       kv_cache ||= Array.new(blocks.length)
       cross_qk = Array.new(blocks.length)
       blocks.each_with_index do |block, idx|
-        h, kv_cache[idx], cross_qk[idx] = block.call(h, xa: xa, mask: mask, kv_cache: kv_cache[idx])
+        h, kv_cache[idx], cross_qk[idx] = block.call(h, xa: xa, mask: @mask, kv_cache: kv_cache[idx])
       end
 
       h = ln.call(h)
-      [output_proj.call(h), kv_cache, cross_qk]
+      [token_embedding.as_linear(h), kv_cache, cross_qk]
     end
 
     private
@@ -273,6 +262,8 @@ module WhisperExample
   end
 
   class Whisper < MLX::NN::Module
+    include AlignmentHeads
+
     attr_reader :dims
 
     def initialize(dims, dtype: MLX::Core.float16)
@@ -295,25 +286,11 @@ module WhisperExample
         dtype: dtype
       )
 
-      all_heads = Array.new(@dims.n_text_layer) { Array.new(@dims.n_text_head, false) }
-      (@dims.n_text_layer / 2...@dims.n_text_layer).each do |l|
-        @dims.n_text_head.times { |h| all_heads[l][h] = true }
+      # Python checkpoints may override the default heads with a fitted mask.
+      pairs = (@dims.n_text_layer / 2...@dims.n_text_layer).flat_map do |layer|
+        Array.new(@dims.n_text_head) { |head| [layer, head] }
       end
-      pairs = []
-      all_heads.each_with_index do |row, l|
-        row.each_with_index { |flag, h| pairs << [l, h] if flag }
-      end
-      self.alignment_heads = MLX::Core.array(pairs, MLX::Core.int32)
-    end
-
-    def set_alignment_heads(dump)
-      if dump.respond_to?(:shape)
-        self.alignment_heads = dump
-      elsif dump.is_a?(String) || dump.is_a?(Array)
-        self.alignment_heads = MLX::Core.array(dump, MLX::Core.int32)
-      else
-        raise ArgumentError, "Unsupported alignment head type: #{dump.class}"
-      end
+      set_alignment_heads(pairs)
     end
 
     def embed_audio(mel)
