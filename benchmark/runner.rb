@@ -144,6 +144,11 @@ module BenchmarkRunner
       python_marker: "transformer_lm/main.py"
     },
     {
+      id: "video/wan2.1",
+      ruby_script: "video/wan2.1/test.rb",
+      python_marker: "video/wan2.1/wan/model.py"
+    },
+    {
       id: "whisper",
       ruby_script: "whisper/test.rb",
       python_marker: "whisper/mlx_whisper/whisper.py"

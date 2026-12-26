@@ -1418,6 +1418,31 @@ def bench_transformer_lm(root: Path, inputs=None):
         }
 
 
+def bench_wan(root: Path, inputs=None):
+    with model_dir(root, "video/wan2.1"):
+        import mlx.core as mx
+
+        install_deterministic_mx_random(mx)
+        wan = import_module_without_package_init("wan", Path("wan").resolve(), "model")
+        model = wan.WanModel(
+            in_dim=4, out_dim=4, dim=24, ffn_dim=48, freq_dim=8, text_dim=12,
+            num_heads=2, num_layers=1, text_len=4,
+        )
+        reinitialize_module(mx, model)
+        if inputs is None:
+            x = mx.random.uniform(-1.0, 1.0, shape=(2, 4, 4, 4))
+            t = mx.array([1.0])
+            context = mx.random.uniform(-1.0, 1.0, shape=(4, 12))
+        else:
+            x, t, context = (mx.array(inputs[key]) for key in ("x", "t", "context"))
+        y, residual = model(x, t, context)
+        mx.eval(y, residual)
+        return {
+            "inputs": {"x": x, "t": t, "context": context},
+            "outputs": {"y": y, "residual": residual},
+        }
+
+
 def bench_whisper(root: Path, inputs=None):
     with model_dir(root, "whisper"):
         import mlx.core as mx
@@ -1491,6 +1516,7 @@ BENCHES = {
     "stable_diffusion": bench_stable_diffusion,
     "t5": bench_t5,
     "transformer_lm": bench_transformer_lm,
+    "video/wan2.1": bench_wan,
     "whisper": bench_whisper,
 }
 

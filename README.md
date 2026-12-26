@@ -51,6 +51,7 @@ a CUDA toolkit and `MLX_BUILD_CUDA=ON` during the native build.
 - **Text** · [BERT](bert), [T5](t5), [Transformer LM](transformer_lm), [LoRA](lora)
 - **Language model inference** · [Llama](llms/llama), [Mistral](llms/mistral), [Mixtral](llms/mixtral), [GGUF](llms/gguf_llm), [speculative decoding](llms/speculative_decoding)
 - **Images** · [CVAE](cvae), [FLUX](flux), [Stable Diffusion](stable_diffusion)
+- **Video** · [Wan 2.1](video/wan2.1)
 - **Multimodal** · [CLIP](clip), [LLaVA](llava), [Segment Anything](segment_anything)
 - **Audio** · [EnCodec](encodec), [MusicGen](musicgen), [Speech Commands](speechcommands), [Whisper](whisper)
 
