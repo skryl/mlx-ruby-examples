@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "tmpdir"
 require_relative "test_helper"
 require_relative "../video/wan2.1/checks"
 require_relative "../video/wan2.1/wan/dsl"
@@ -9,6 +10,16 @@ class WanModelTest < Minitest::Test
 
   def test_model_script
     assert_model_script_passes("video/wan2.1/test.rb")
+  end
+
+  def test_standalone_onnx_export
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "wan.onnx")
+      script = File.expand_path("../video/wan2.1/export.rb", __dir__)
+      _, error, status = Open3.capture3(RbConfig.ruby, script, path)
+      assert status.success?, error
+      assert File.size?(path)
+    end
   end
 
   def test_checkpoint_key_translation_and_projection_packing
