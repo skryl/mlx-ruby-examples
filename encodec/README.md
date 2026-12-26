@@ -1,6 +1,8 @@
 # EnCodec (MLX Ruby + DSL)
 
-Ruby/DSL port of `mlx-examples/encodec`.
+The Ruby and plain MLX examples share convolution, transposed convolution and
+LSTM layers. They support both weight normalization and time group
+normalization, with causal or asymmetric padding.
 
 ## Files
 
@@ -26,10 +28,16 @@ Install FFmpeg to enable `load_audio`:
 brew install ffmpeg
 ```
 
-## Convert Checkpoint
+## Convert a checkpoint
+
+The converter reads a Transformers directory containing `config.json` and
+`model.safetensors`. Supply a local directory, a Hugging Face repository ID,
+or one of the documented variants. It folds PyTorch weight normalization,
+converts convolution kernel layouts and merges LSTM biases. The resulting
+`model.safetensors` and config can also be loaded by the upstream MLX example.
 
 ```bash
-ruby encodec/convert.rb --model 48khz --dtype float32 --output encodec/mlx_models/encodec
+bundle exec ruby encodec/convert.rb --model 48khz --dtype float32 --output encodec/mlx_models/encodec
 ```
 
 ## Run Example
@@ -37,17 +45,18 @@ ruby encodec/convert.rb --model 48khz --dtype float32 --output encodec/mlx_model
 With synthetic audio:
 
 ```bash
-ruby encodec/example.rb --seconds 1.0 --output encodec/reconstructed.wav
+bundle exec ruby encodec/example.rb --model encodec/mlx_models/encodec --seconds 1.0 --output encodec/reconstructed.wav
 ```
 
 With an input audio file:
 
 ```bash
-ruby encodec/example.rb --input path/to/audio.wav --output encodec/reconstructed.wav --bandwidth 3.0
+bundle exec ruby encodec/example.rb --model encodec/mlx_models/encodec --input path/to/audio.wav --output encodec/reconstructed.wav --bandwidth 3.0
 ```
 
 ## Test
 
 ```bash
-ruby encodec/test.rb
+bundle exec ruby encodec/test.rb
+bundle exec ruby no_dsl/encodec/test.rb
 ```

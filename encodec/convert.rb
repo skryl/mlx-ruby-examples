@@ -31,10 +31,45 @@ module EncodecExample
       weights.transform_values { |v| v.astype(type) }
     end
 
+    def convert_weights(model, weights)
+      weights = weights.transform_keys do |key|
+        key.to_s.sub(".parametrizations.weight.original0", ".weight_g")
+           .sub(".parametrizations.weight.original1", ".weight_v")
+      end
+      weights.each_with_object({}) do |(key, value), result|
+        next if key.end_with?(".weight_g", ".embed_avg", ".cluster_size", ".inited")
+
+        if key.end_with?(".weight_v")
+          scale = weights.fetch(key.sub(/weight_v\z/, "weight_g"))
+          norm = MLX::Core.sqrt(MLX::Core.sum(value.square, [1, 2], true))
+          value = scale * (value / norm)
+          key = key.sub(/weight_v\z/, "weight")
+        elsif (match = key.match(/\A(.+\.lstm)\.(weight|bias)_(ih|hh)_l(\d+)\z/))
+          prefix, kind, source, layer = match.captures
+          if kind == "bias"
+            next if source == "ih"
+
+            value += weights.fetch("#{prefix}.bias_ih_l#{layer}")
+            name = "bias"
+          else
+            name = source == "ih" ? "Wx" : "Wh"
+          end
+          key = "#{prefix}.#{layer}.#{name}"
+        end
+
+        if key.end_with?(".conv.weight")
+          decoder = key.match(/\Adecoder\.layers\.(\d+)\.conv\.weight\z/)
+          transposed = decoder && model.decoder.layers.fetch(decoder[1].to_i).is_a?(EncodecConvTranspose1d)
+          value = MLX::Core.transpose(value, transposed ? [1, 2, 0] : [0, 2, 1])
+        end
+        result[key] = value
+      end
+    end
+
     def save_weights(save_dir, weights)
       save_dir = Pathname.new(save_dir)
       save_dir.mkpath
-      MLX::Core.savez(save_dir.join("weights.npz").to_s, **weights)
+      MLX::Core.save_safetensors(save_dir.join("model.safetensors").to_s, weights, metadata: { "format" => "mlx" })
     end
 
     def save_config(config, path)
@@ -57,24 +92,18 @@ module EncodecExample
     end
 
     def convert(model:, dtype:, output:, upload:, upload_repo:, python_bin: ENV.fetch("PYTHON_BIN", "python3"))
-      hf_repo = "facebook/encodec_#{model}"
-      path = fetch_from_hub(hf_repo, python_bin: python_bin)
+      hf_repo = %w[24khz 32khz 48khz].include?(model) ? "facebook/encodec_#{model}" : model
+      path = Pathname.new(hf_repo)
+      path = fetch_from_hub(hf_repo, python_bin: python_bin) unless path.directory?
 
-      weight_file = Dir.glob(path.join("*.safetensors").to_s).first || Dir.glob(path.join("*.npz").to_s).first
-      raise "No weights found under #{path}" if weight_file.nil?
-
-      weights = MLX::Core.load(weight_file).to_a.each_with_object({}) { |(k, v), out| out[k.to_s] = v }
-      weights = cast_dtype(weights, dtype)
-
+      config = JSON.parse(path.join("config.json").binread)
+      codec = EncodecModel.new(EncodecConfig.from_hash(config))
+      weights = MLX::Core.load(path.join("model.safetensors").to_s)
+      converted = cast_dtype(convert_weights(codec, weights), dtype)
+      codec.load_weights(converted)
       out_dir = Pathname.new(output)
-      out_dir.mkpath
-      save_weights(out_dir, weights)
-
-      config_path = path.join("config.json")
-      if config_path.exist?
-        config = JSON.parse(File.binread(config_path))
-        save_config(config, out_dir.join("config.json"))
-      end
+      save_weights(out_dir, converted)
+      save_config(config, out_dir.join("config.json"))
 
       if upload
         target_repo = upload_repo || "mlx-community/encodec-#{model}-#{dtype || 'float32'}"
@@ -99,7 +128,7 @@ if $PROGRAM_NAME == __FILE__
 
   parser = OptionParser.new do |opts|
     opts.banner = "Usage: ruby encodec/convert.rb [options]"
-    opts.on("--model NAME", String, "Model variant: 24khz, 32khz, 48khz") { |v| options[:model] = v }
+    opts.on("--model NAME", String, "Model variant, Transformers directory or Hugging Face repo") { |v| options[:model] = v }
     opts.on("--dtype TYPE", String, "Output dtype: float32, float16, bfloat16") { |v| options[:dtype] = v }
     opts.on("--output DIR", String, "Output directory") { |v| options[:output] = v }
     opts.on("--upload", "Upload converted files to Hugging Face") { options[:upload] = true }
@@ -107,10 +136,6 @@ if $PROGRAM_NAME == __FILE__
     opts.on("--python-bin BIN", String, "Python executable for bridge scripts") { |v| options[:python_bin] = v }
   end
   parser.parse!
-
-  unless ["24khz", "32khz", "48khz"].include?(options[:model])
-    raise ArgumentError, "model must be one of: 24khz, 32khz, 48khz"
-  end
 
   EncodecExample::Convert.convert(
     model: options[:model],

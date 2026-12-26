@@ -10,7 +10,7 @@ class PlainEntryPointsTest < Minitest::Test
     flux/dreambooth flux/generate_interactive flux/txt2image
     llava/generate llms/gguf_llm/generate llms/speculative_decoding/main
     musicgen/generate segment_anything/main stable_diffusion/image2image
-    stable_diffusion/txt2image t5/main whisper/benchmark
+    stable_diffusion/txt2image t5/main whisper/benchmark whisper/cli whisper/convert whisper/mlx_whisper
   ].freeze
 
   def test_shared_entry_points_load_the_plain_models

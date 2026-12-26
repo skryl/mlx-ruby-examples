@@ -629,6 +629,7 @@ def bench_encodec(root: Path, inputs=None):
             normalize=True,
         )
         model = encodec.EncodecModel(cfg)
+        reinitialize_module(mx, model, low=-0.04, high=0.04)
 
         x = as_mx_array(
             mx,
@@ -645,7 +646,8 @@ def bench_encodec(root: Path, inputs=None):
             mx.bool_,
         )
         codes, scales = model.encode(x, mask, bandwidth=3.0)
-        sync_tree(mx, (codes, scales))
+        decoded = model.decode(codes, scales, mask)
+        sync_tree(mx, (codes, scales, decoded))
         return {
             "inputs": {
                 "audio": x,
@@ -654,6 +656,7 @@ def bench_encodec(root: Path, inputs=None):
             "outputs": {
                 "codes": codes,
                 "scales": scales,
+                "decoded": decoded,
             },
         }
 

@@ -4,9 +4,8 @@ require "json"
 require "open3"
 require "pathname"
 
-# Ensure local DSL extensions are on the load path when running from repository root.
-
 require "mlx"
+require_relative "layers"
 require "mlx/dsl"
 
 module EncodecExample
@@ -15,34 +14,12 @@ module EncodecExample
   module Ops
     module_function
 
-    def sigmoid(x)
-      MLX::Core.divide(1.0, MLX::Core.add(1.0, MLX::Core.exp(MLX::Core.multiply(-1.0, x))))
-    end
-
     def slice_time_3d(x, offset, length)
       MLX::Core.slice(x, [0, offset, 0], [x.shape[0], offset + length, x.shape[2]])
     end
 
     def slice_time_2d(x, offset, length)
       MLX::Core.slice(x, [0, offset], [x.shape[0], offset + length])
-    end
-
-    def strided_take(x, stride)
-      return x if stride <= 1
-
-      idx = MLX::Core.arange(0, x.shape[1], stride, MLX::Core.int32)
-      return x if idx.shape[0].zero?
-
-      MLX::Core.take(x, idx, 1)
-    end
-
-    def repeat_along_time(x, repeats)
-      return x if repeats <= 1
-
-      b, t, c = x.shape
-      y = MLX::Core.expand_dims(x, 2)
-      y = MLX::Core.concatenate(Array.new(repeats, y), 2)
-      MLX::Core.reshape(y, [b, t * repeats, c])
     end
 
     def as_array(x, dtype: MLX::Core.float32)
@@ -80,132 +57,39 @@ module EncodecExample
     field :normalize, [TrueClass, FalseClass], default: true
 
     def self.from_hash(raw)
-      super
-    end
-  end
-
-  class LSTM < MLX::NN::Module
-    attr_reader :hidden_size
-
-    def initialize(input_size, hidden_size, bias: true)
-      super()
-      @hidden_size = hidden_size
-      self.wx = MLX::NN::Linear.new(input_size, hidden_size * 4, bias: bias)
-      self.wh = MLX::NN::Linear.new(hidden_size, hidden_size * 4, bias: false)
-    end
-
-    def call(x, hidden: nil, cell: nil)
-      b = x.shape[0]
-      t = x.shape[1]
-      dtype = x.dtype
-
-      hidden = MLX::Core.zeros([b, hidden_size], dtype) if hidden.nil?
-      cell = MLX::Core.zeros([b, hidden_size], dtype) if cell.nil?
-
-      outputs = []
-      t.times do |step|
-        xt = MLX::Core.squeeze(Ops.slice_time_3d(x, step, 1), 1)
-        gates = MLX::Core.add(wx.call(xt), wh.call(hidden))
-        i, f, g, o = MLX::Core.split(gates, [hidden_size, hidden_size * 2, hidden_size * 3], -1)
-        i = Ops.sigmoid(i)
-        f = Ops.sigmoid(f)
-        g = MLX::Core.tanh(g)
-        o = Ops.sigmoid(o)
-        cell = MLX::Core.add(MLX::Core.multiply(f, cell), MLX::Core.multiply(i, g))
-        hidden = MLX::Core.multiply(o, MLX::Core.tanh(cell))
-        outputs << hidden
-      end
-
-      MLX::Core.stack(outputs, 1)
-    end
-  end
-
-  class EncodecConv1d < MLX::NN::Module
-    def initialize(config, in_channels, out_channels, _kernel_size, stride: 1, dilation: 1)
-      super()
-      _ = dilation
-      @stride = stride
-      @norm_type = config.norm_type
-      self.proj = MLX::NN::Linear.new(in_channels, out_channels)
-      self.norm = MLX::NN::LayerNorm.new(out_channels) if @norm_type == "time_group_norm"
-    end
-
-    def call(hidden_states)
-      x = Ops.strided_take(hidden_states, @stride)
-      x = proj.call(x)
-      x = norm.call(x) if @norm_type == "time_group_norm"
-      x
-    end
-  end
-
-  class EncodecConvTranspose1d < MLX::NN::Module
-    def initialize(config, in_channels, out_channels, kernel_size, stride: 1)
-      super()
-      @causal = config.use_causal_conv
-      @trim_right_ratio = config.trim_right_ratio
-      @stride = stride
-      @padding_total = [kernel_size - stride, 0].max
-      @norm_type = config.norm_type
-      self.proj = MLX::NN::Linear.new(in_channels, out_channels)
-      self.norm = MLX::NN::LayerNorm.new(out_channels) if @norm_type == "time_group_norm"
-    end
-
-    def call(hidden_states)
-      x = Ops.repeat_along_time(hidden_states, @stride)
-      x = proj.call(x)
-      x = norm.call(x) if @norm_type == "time_group_norm"
-
-      return x if @padding_total <= 0
-
-      padding_right = if @causal
-                        (@padding_total * @trim_right_ratio).ceil
-                      else
-                        @padding_total / 2
-                      end
-      padding_left = @padding_total - padding_right
-
-      end_idx = [x.shape[1] - padding_right, padding_left + 1].max
-      MLX::Core.slice(x, [0, padding_left, 0], [x.shape[0], end_idx, x.shape[2]])
+      # Hugging Face configs also contain architecture and training metadata.
+      data = raw.transform_keys(&:to_sym).slice(*config_schema_fields.keys)
+      data.delete(:codebook_dim) if data[:codebook_dim].nil?
+      super(data)
     end
   end
 
   class EncodecLSTM < MLX::NN::Module
     def initialize(config, dimension)
       super()
-      self.layers = Array.new(config.num_lstm_layers) { LSTM.new(dimension, dimension) }
+      self.lstm = Array.new(config.num_lstm_layers) { LSTM.new(dimension, dimension) }
     end
 
     def call(hidden_states)
-      x = hidden_states
-      x = MLX::DSL.run_stack(layers, x)
-      MLX::Core.add(x, hidden_states)
+      hidden_states + MLX::DSL.run_stack(lstm, hidden_states)
     end
   end
 
   class EncodecResnetBlock < MLX::NN::Module
-    def initialize(config, dim, _dilations)
+    def initialize(config, dim, dilations)
       super()
       hidden = [dim / config.compress, 1].max
-
-      self.act1 = MLX::NN::GELU.new
-      self.conv1 = EncodecConv1d.new(config, dim, hidden, config.residual_kernel_size)
-      self.act2 = MLX::NN::GELU.new
-      self.conv2 = EncodecConv1d.new(config, hidden, dim, 1)
-
-      if config.use_conv_shortcut
-        self.shortcut = EncodecConv1d.new(config, dim, dim, 1)
-      else
-        self.shortcut = nil
-      end
+      self.block = [
+        MLX::NN::ELU.new,
+        EncodecConv1d.new(config, dim, hidden, config.residual_kernel_size, dilation: dilations.fetch(0)),
+        MLX::NN::ELU.new,
+        EncodecConv1d.new(config, hidden, dim, 1, dilation: dilations.fetch(1))
+      ]
+      self.shortcut = config.use_conv_shortcut ? EncodecConv1d.new(config, dim, dim, 1) : MLX::NN::Identity.new
     end
 
     def call(hidden_states)
-      residual = shortcut.nil? ? hidden_states : shortcut.call(hidden_states)
-      h = act1.call(hidden_states)
-      h = conv1.call(h)
-      h = act2.call(h)
-      h = conv2.call(h)
-      MLX::Core.add(residual, h)
+      shortcut.call(hidden_states) + MLX::DSL.run_stack(block, hidden_states)
     end
   end
 
@@ -220,13 +104,13 @@ module EncodecExample
         config.num_residual_layers.times do |j|
           model << EncodecResnetBlock.new(config, current_scale, [config.dilation_growth_rate**j, 1])
         end
-        model << MLX::NN::GELU.new
+        model << MLX::NN::ELU.new
         model << EncodecConv1d.new(config, current_scale, current_scale * 2, ratio * 2, stride: ratio)
         scaling *= 2
       end
 
       model << EncodecLSTM.new(config, scaling * config.num_filters)
-      model << MLX::NN::GELU.new
+      model << MLX::NN::ELU.new
       model << EncodecConv1d.new(config, scaling * config.num_filters, config.hidden_size, config.last_kernel_size)
       self.layers = model
     end
@@ -247,7 +131,7 @@ module EncodecExample
 
       config.upsampling_ratios.each do |ratio|
         current_scale = scaling * config.num_filters
-        model << MLX::NN::GELU.new
+        model << MLX::NN::ELU.new
         model << EncodecConvTranspose1d.new(
           config,
           current_scale,
@@ -261,7 +145,7 @@ module EncodecExample
         scaling /= 2
       end
 
-      model << MLX::NN::GELU.new
+      model << MLX::NN::ELU.new
       model << EncodecConv1d.new(config, config.num_filters, config.audio_channels, config.last_kernel_size)
       self.layers = model
     end
@@ -522,8 +406,8 @@ module EncodecExample
 
       if chunk_len.nil?
         if audio_codes.shape.length == 4
-          if audio_codes.shape[1] != 1
-            raise ArgumentError, "Expected batch size 1 for non-chunked decode, got #{audio_codes.shape[1]}"
+          if audio_codes.shape[0] != 1
+            raise ArgumentError, "Expected one frame for non-chunked decode, got #{audio_codes.shape[0]}"
           end
           frame_codes = MLX::Core.squeeze(MLX::Core.take(audio_codes, MLX::Core.array([0], MLX::Core.int32), 0), 0)
         else
@@ -573,20 +457,12 @@ module EncodecExample
       raw_config = JSON.parse(File.binread(config_path))
       model = EncodecModel.new(EncodecConfig.from_hash(raw_config))
 
-      weight_files = Dir.glob(path.join("*.npz").to_s).sort + Dir.glob(path.join("*.safetensors").to_s).sort
-      unless weight_files.empty?
-        weights = {}
-        weight_files.each do |wf|
-          MLX::Core.load(wf).to_a.each do |k, v|
-            weights[k.to_s] = v
-          end
-        end
-        begin
-          model.load_weights(sanitize(weights).to_a, strict: false)
-        rescue StandardError
-          # Loading converted checkpoints is best-effort for this lightweight port.
-        end
-      end
+      file = %w[model.safetensors weights.safetensors weights.npz].map { |name| path.join(name) }.find(&:file?)
+      raise Errno::ENOENT, "No EnCodec weights found in #{path}" unless file
+
+      model.load_weights(sanitize(MLX::Core.load(file.to_s)))
+      model.eval
+      MLX::Core.eval(model.parameters)
 
       processor = lambda do |raw_audio|
         EncodecExample.preprocess_audio(
