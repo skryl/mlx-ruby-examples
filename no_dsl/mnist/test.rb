@@ -48,14 +48,10 @@ if $PROGRAM_NAME == __FILE__
   end
 
   optimizer = MLX::Optimizers::SGD.new(learning_rate: 0.1)
-  loss_and_grad_fn = MLX::NN.value_and_grad(
-    model,
-    ->(x, y) { MnistExample::Train.loss_fn(model, x, y) }
-  )
+  step = MnistExample::Train.training_step(model, optimizer)
 
   before = MLX::Core.array(model.layers.first.weight.to_a, model.layers.first.weight.dtype)
-  loss, grads = loss_and_grad_fn.call(sample_x, sample_y)
-  optimizer.update(model, grads)
+  loss = step.call(sample_x, sample_y)
   MLX::Core.eval(loss, model.parameters, optimizer.state)
   raise "Training loss is not finite" unless loss.item.finite?
 
@@ -69,7 +65,7 @@ if $PROGRAM_NAME == __FILE__
     train_x,
     train_y,
     batch_size: 32,
-    loss_and_grad_fn: loss_and_grad_fn,
+    step: step,
     optimizer: optimizer,
     rng: rng
   )

@@ -43,12 +43,14 @@ module MnistExample
       MLX::Core.mean(MLX::NN::Losses.cross_entropy(logits, y))
     end
 
-    def accuracy(model, x, y)
+    def accuracy_tensor(model, x, y)
       logits = model.call(x)
       preds = MLX::Core.argmax(logits, -1)
-      acc = MLX::Core.mean(MLX::Core.equal(preds, y))
-      MLX::Core.eval(acc)
-      acc.item.to_f
+      MLX::Core.mean(MLX::Core.equal(preds, y))
+    end
+
+    def accuracy(model, x, y)
+      accuracy_tensor(model, x, y).item.to_f
     end
 
     def batch_iterate(batch_size, x, y, rng:)
@@ -119,8 +121,13 @@ module MnistExample
         hidden_dim: options[:hidden_dim],
         output_dim: 10
       )
+      evaluate = ->(x, y) { accuracy_tensor(model, x, y) }
+      evaluate = MLX::Core.compile(evaluate, inputs: model.state) if options[:compile]
       optimizer = MLX::Optimizers::SGD.new(learning_rate: options[:learning_rate])
-      trainer = model.trainer(optimizer: optimizer) do |x:, y:|
+      # The trainer owns the optimizer step. Capture model weights as inputs
+      # so the compiled loss and gradients see each update.
+      compilation = options[:compile] ? { inputs: model.state } : false
+      trainer = model.trainer(optimizer: optimizer, compile: compilation) do |x:, y:|
         loss_fn(model, x, y)
       end
 
@@ -131,7 +138,7 @@ module MnistExample
       trainer.after_epoch do |ctx|
         epoch = ctx.fetch(:epoch)
         started_at = epoch_started_at.fetch(epoch, Process.clock_gettime(Process::CLOCK_MONOTONIC))
-        test_acc = accuracy(model, test_images, test_labels)
+        test_acc = evaluate.call(test_images, test_labels).item.to_f
         puts format(
           "Epoch %d: Train loss %.4f | Test accuracy %.3f | Time %.3f (s)",
           epoch,
@@ -214,6 +221,7 @@ if $PROGRAM_NAME == __FILE__
   parser = OptionParser.new do |opts|
     opts.banner = "Usage: ruby mnist/main.rb [options]"
     ExampleDevice.add_options(opts, options)
+    opts.on("--compile", "Compile the training and evaluation graphs") { options[:compile] = true }
     opts.on("--dataset NAME", String, "Dataset: #{MnistExample::Train::DATASETS.join(', ')}") { |v| options[:dataset] = v }
     opts.on("--num-layers N", Integer, "Number of hidden layers") { |v| options[:num_layers] = v }
     opts.on("--hidden-dim N", Integer, "Hidden dimension") { |v| options[:hidden_dim] = v }

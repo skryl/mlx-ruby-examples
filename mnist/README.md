@@ -37,6 +37,19 @@ Train on Fashion-MNIST:
 ruby mnist/main.rb --dataset fashion_mnist --data-root mnist/data --epochs 10
 ```
 
+## Compiled training
+
+Pass `--compile` to compile the loss, gradients and evaluation with MLX 0.33.
+The DSL trainer applies the optimizer update. The plain version captures both
+model and optimizer state and compiles the entire update step. MLX can trace
+a separate graph for a short final batch. The first epoch includes compilation
+time. Both versions accept `--cpu` and `--gpu`.
+
+```bash
+bundle exec ruby mnist/main.rb --synthetic --compile --epochs 2 --train-size 1000 --test-size 100
+bundle exec ruby no_dsl/mnist/main.rb --synthetic --compile --epochs 2 --train-size 1000 --test-size 100
+```
+
 ## DSL Notes
 
 - `main.rb` uses `MLX::DSL.experiment` + `MLX::DSL::Trainer` with `MLX::DSL::Data` pipelines.
