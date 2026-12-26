@@ -18,10 +18,6 @@ module BenchmarkRunner
   RESULTS_DIR = BENCH_ROOT.join("results").freeze
   DEVICES = %w[cpu gpu].freeze
   PYTHON_REQUIREMENTS = ROOT.join("benchmark", "requirements.txt").freeze
-  RUBY_DEVICE_REQUIRE = {
-    "cpu" => ROOT.join("benchmark", "ruby", "force_cpu.rb").freeze,
-    "gpu" => ROOT.join("benchmark", "ruby", "force_gpu.rb").freeze
-  }.freeze
   RUBY_WARMUP_WRAPPER = ROOT.join("benchmark", "ruby", "run_with_dryrun.rb").freeze
   PREFERRED_PYTHON_CANDIDATES = %w[
     python3.12
@@ -502,7 +498,6 @@ module BenchmarkRunner
 
     devices.each do |device|
       puts "Device: #{device}"
-      require_path = RUBY_DEVICE_REQUIRE.fetch(device)
 
       specs.each do |spec|
         id = spec.fetch(:id)
@@ -522,7 +517,7 @@ module BenchmarkRunner
           next
         end
 
-        command = [ruby_bin, "-r", require_path.to_s, RUBY_WARMUP_WRAPPER.to_s, script_path]
+        command = [ruby_bin, RUBY_WARMUP_WRAPPER.to_s, script_path]
         result = benchmark_iterations(
           phase: "ruby_#{mode}_#{device}",
           id: id,

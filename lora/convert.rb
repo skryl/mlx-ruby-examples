@@ -2,6 +2,7 @@
 
 require "open3"
 require "optparse"
+require "rbconfig"
 
 LLAMA_CONVERT = File.join(__dir__, "..", "llms", "llama", "convert.rb")
 
@@ -46,7 +47,7 @@ if $PROGRAM_NAME == __FILE__
   ]
   args << "--quantize" if options[:quantize]
 
-  stdout, stderr, status = Open3.capture3("ruby", *args)
+  stdout, stderr, status = Open3.capture3(RbConfig.ruby, *args)
   unless status.success?
     raise RuntimeError, "lora convert failed:\n#{stderr}"
   end

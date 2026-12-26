@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "optparse"
+require "rbconfig"
 require "tmpdir"
 
 require_relative "clip"
@@ -86,7 +87,7 @@ if $PROGRAM_NAME == __FILE__
 
   Dir.mktmpdir("clip-test-") do |dir|
     system(
-      "ruby",
+      RbConfig.ruby,
       File.join(__dir__, "linear_probe.rb"),
       "--samples", "64",
       "--classes", "4",

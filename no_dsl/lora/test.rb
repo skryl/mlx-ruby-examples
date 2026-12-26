@@ -2,6 +2,7 @@
 
 require "json"
 require "optparse"
+require "rbconfig"
 require "tmpdir"
 
 require_relative "fuse"
@@ -99,7 +100,7 @@ if $PROGRAM_NAME == __FILE__
     # Fuse adapters back into base model in synthetic mode.
     save_path = File.join(dir, "fused")
     fuse_ok = system(
-      "ruby",
+      RbConfig.ruby,
       File.join(__dir__, "fuse.rb"),
       "--adapter-file", adapter_file,
       "--save-path", save_path,

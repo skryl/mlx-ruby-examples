@@ -6,6 +6,12 @@ abort "Usage: ruby benchmark/ruby/run_with_dryrun.rb path/to/test.rb" if script.
 script_path = File.expand_path(script, Dir.pwd)
 abort "Missing script: #{script_path}" unless File.exist?(script_path)
 
+# Ruby 4.1 processes command-line -r before Bundler's RUBYOPT setup.
+# Load MLX from the script so the selected Git dependency is available.
+if (device = ENV["MLX_BENCHMARK_DEVICE"])
+  require_relative({ "cpu" => "force_cpu", "gpu" => "force_gpu" }.fetch(device))
+end
+
 def run_script(script_path, dryrun:)
   previous_progname = $PROGRAM_NAME
   previous_argv = ARGV.dup

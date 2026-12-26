@@ -12,7 +12,7 @@ class WhisperRoundTripTest < Minitest::Test
       assert status.success?, err
       %w[whisper no_dsl/whisper].each do |tree|
         source = File.expand_path("../#{tree}/mlx_whisper", __dir__)
-        out, err, status = Open3.capture3(RbConfig.ruby, "-r", source, "-e", compare_script, directory)
+        out, err, status = Open3.capture3(RbConfig.ruby, "-e", compare_script, source, directory)
         assert status.success?, "#{tree}\n#{out}\n#{err}"
       end
     end
@@ -22,6 +22,7 @@ class WhisperRoundTripTest < Minitest::Test
 
   def compare_script
     <<~'RUBY'
+      require ARGV.shift
       root = ARGV.fetch(0)
       data = MLX::Core.load(File.join(root, "expected.safetensors"))
       expected = JSON.parse(File.read(File.join(root, "expected.json")))

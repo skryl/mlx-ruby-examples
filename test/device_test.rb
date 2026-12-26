@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "optparse"
+require "tempfile"
 require_relative "test_helper"
 require_relative "../support/device"
 
@@ -15,6 +16,20 @@ class DeviceTest < Minitest::Test
 
   def test_no_flag_preserves_the_configured_default
     assert_equal @initial, select_device
+  end
+
+  def test_benchmark_wrapper_selects_the_device_before_both_runs
+    wrapper = File.expand_path("../benchmark/ruby/run_with_dryrun.rb", __dir__)
+    Tempfile.create(["device-probe", ".rb"]) do |probe|
+      probe.write('puts [MLX::Core.default_device.type, ENV.fetch("MLX_BENCHMARK_DRYRUN")].join(" ")')
+      probe.close
+      device = @initial.type.to_s
+      out, err, status = Open3.capture3(
+        { "MLX_BENCHMARK_DEVICE" => device }, RbConfig.ruby, wrapper, probe.path
+      )
+      assert status.success?, err
+      assert_equal ["#{device} 1", "#{device} 0"], out.lines(chomp: true)
+    end
   end
 
   def test_explicit_cpu_and_gpu_selection
