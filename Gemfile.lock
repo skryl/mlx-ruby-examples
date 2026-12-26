@@ -1,7 +1,7 @@
 GIT
   remote: https://github.com/skryl/mlx-ruby.git
-  revision: cca0c7b7ad89718d6e1b7e2d2b031029ad47bf90
-  ref: cca0c7b7ad89718d6e1b7e2d2b031029ad47bf90
+  revision: fbaccd05aadcdb8fb348ee5dc98f80e801cc9acf
+  ref: fbaccd05aadcdb8fb348ee5dc98f80e801cc9acf
   submodules: true
   specs:
     mlx (0.33.0)
