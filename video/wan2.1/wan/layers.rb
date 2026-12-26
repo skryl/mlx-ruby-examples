@@ -1,12 +1,9 @@
 # frozen_string_literal: true
 
 # Adapted from ml-explore/mlx-examples/video/wan2.1, © 2026 Apple Inc.
-require "mlx"
+require_relative "core"
 
 module Wan
-  MX = MLX::Core
-  NN = MLX::NN
-
   # Split each head across time, height and width. Move each coordinate to
   # the sequence position of the fused RoPE kernel before rotating it.
   def self.rope_3d(x, grid, theta: 10_000.0)
