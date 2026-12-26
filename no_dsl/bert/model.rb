@@ -3,10 +3,6 @@
 require "json"
 require "optparse"
 
-ROOT = File.expand_path("..", __dir__)
-DSL_LIB = File.join(ROOT, "codex-dsl", "lib")
-$LOAD_PATH.unshift(DSL_LIB) unless $LOAD_PATH.include?(DSL_LIB)
-
 require "mlx"
 require_relative "hf_bridge"
 
@@ -25,18 +21,16 @@ module BertExample
     end
   end
 
-  class TransformerEncoderLayer < MLX::DSL::Model
-    option :dims
-    option :num_heads
-    option :mlp_dims, default: -> { dims * 4 }
-    option :layer_norm_eps, default: 1e-12
-
-    layer :attention, MLX::NN::MultiHeadAttention, -> { dims }, -> { num_heads }, bias: true
-    layer :ln1, MLX::NN::LayerNorm, -> { dims }, eps: -> { layer_norm_eps }
-    layer :ln2, MLX::NN::LayerNorm, -> { dims }, eps: -> { layer_norm_eps }
-    layer :linear1, MLX::NN::Linear, -> { dims }, -> { mlp_dims }
-    layer :linear2, MLX::NN::Linear, -> { mlp_dims }, -> { dims }
-    layer :gelu, MLX::NN::GELU
+  class TransformerEncoderLayer < MLX::NN::Module
+    def initialize(dims:, num_heads:, mlp_dims: dims * 4, layer_norm_eps: 1e-12)
+      super()
+      self.attention = MLX::NN::MultiHeadAttention.new(dims, num_heads, bias: true)
+      self.ln1 = MLX::NN::LayerNorm.new(dims, eps: layer_norm_eps)
+      self.ln2 = MLX::NN::LayerNorm.new(dims, eps: layer_norm_eps)
+      self.linear1 = MLX::NN::Linear.new(dims, mlp_dims)
+      self.linear2 = MLX::NN::Linear.new(mlp_dims, dims)
+      self.gelu = MLX::NN::GELU.new
+    end
 
     def call(x, mask)
       attention_out = attention.call(x, x, x, mask)
@@ -70,17 +64,14 @@ module BertExample
     end
   end
 
-  class BertEmbeddings < MLX::DSL::Model
-    option :vocab_size
-    option :hidden_size
-    option :type_vocab_size
-    option :max_position_embeddings
-    option :layer_norm_eps, default: 1e-12
-
-    layer :word_embeddings, MLX::NN::Embedding, -> { vocab_size }, -> { hidden_size }
-    layer :token_type_embeddings, MLX::NN::Embedding, -> { type_vocab_size }, -> { hidden_size }
-    layer :position_embeddings, MLX::NN::Embedding, -> { max_position_embeddings }, -> { hidden_size }
-    layer :norm, MLX::NN::LayerNorm, -> { hidden_size }, eps: -> { layer_norm_eps }
+  class BertEmbeddings < MLX::NN::Module
+    def initialize(vocab_size:, hidden_size:, type_vocab_size:, max_position_embeddings:, layer_norm_eps: 1e-12)
+      super()
+      self.word_embeddings = MLX::NN::Embedding.new(vocab_size, hidden_size)
+      self.token_type_embeddings = MLX::NN::Embedding.new(type_vocab_size, hidden_size)
+      self.position_embeddings = MLX::NN::Embedding.new(max_position_embeddings, hidden_size)
+      self.norm = MLX::NN::LayerNorm.new(hidden_size, eps: layer_norm_eps)
+    end
 
     def call(input_ids, token_type_ids = nil)
       words = word_embeddings.call(input_ids)
@@ -96,38 +87,30 @@ module BertExample
 
     def position_ids_for(input_ids)
       sequence_length = input_ids.shape[1]
-      base = MLX::Core.arange(0, sequence_length, 1)
-      base = base.astype(MLX::Core.int32)
-      base = MLX::Core.reshape(base, [1, sequence_length])
-      MLX::Core.broadcast_to(base, input_ids.shape)
+      MLX::Core.broadcast_to(MLX::Core.arange(sequence_length), input_ids.shape)
     end
   end
 
-  class Bert < MLX::DSL::Model
-    option :vocab_size
-    option :hidden_size
-    option :type_vocab_size
-    option :max_position_embeddings
-    option :layer_norm_eps, default: 1e-12
-    option :num_hidden_layers
-    option :num_attention_heads
-    option :intermediate_size
-
-    layer :embeddings, BertEmbeddings,
-          vocab_size: -> { vocab_size },
-          hidden_size: -> { hidden_size },
-          type_vocab_size: -> { type_vocab_size },
-          max_position_embeddings: -> { max_position_embeddings },
-          layer_norm_eps: -> { layer_norm_eps }
-
-    layer :encoder, TransformerEncoder,
-          num_layers: -> { num_hidden_layers },
-          dims: -> { hidden_size },
-          num_heads: -> { num_attention_heads },
-          mlp_dims: -> { intermediate_size },
-          layer_norm_eps: -> { layer_norm_eps }
-
-    layer :pooler, MLX::NN::Linear, -> { hidden_size }, -> { hidden_size }
+  class Bert < MLX::NN::Module
+    def initialize(vocab_size:, hidden_size:, type_vocab_size:, max_position_embeddings:,
+                   num_hidden_layers:, num_attention_heads:, intermediate_size:, layer_norm_eps: 1e-12)
+      super()
+      self.embeddings = BertEmbeddings.new(
+        vocab_size: vocab_size,
+        hidden_size: hidden_size,
+        type_vocab_size: type_vocab_size,
+        max_position_embeddings: max_position_embeddings,
+        layer_norm_eps: layer_norm_eps
+      )
+      self.encoder = TransformerEncoder.new(
+        num_layers: num_hidden_layers,
+        dims: hidden_size,
+        num_heads: num_attention_heads,
+        mlp_dims: intermediate_size,
+        layer_norm_eps: layer_norm_eps
+      )
+      self.pooler = MLX::NN::Linear.new(hidden_size, hidden_size)
+    end
 
     def call(input_ids:, token_type_ids: nil, attention_mask: nil)
       x = embeddings.call(input_ids, token_type_ids)

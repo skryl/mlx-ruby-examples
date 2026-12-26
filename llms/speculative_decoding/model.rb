@@ -4,8 +4,6 @@ require "json"
 require "open3"
 require "pathname"
 
-ROOT = File.expand_path("../..", __dir__)
-
 require "mlx"
 require "mlx/dsl"
 

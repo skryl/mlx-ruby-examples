@@ -3,8 +3,6 @@
 require "json"
 require "optparse"
 
-ROOT = File.expand_path("..", __dir__)
-
 require "mlx"
 require "mlx/dsl"
 require_relative "hf_bridge"

@@ -5,8 +5,6 @@ require "open3"
 require "optparse"
 require "pathname"
 
-ROOT = File.expand_path("../..", __dir__)
-
 require "mlx"
 require "mlx/dsl"
 

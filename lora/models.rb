@@ -2,8 +2,6 @@
 
 require "json"
 
-ROOT = File.expand_path("..", __dir__)
-
 require "mlx"
 require "mlx/dsl"
 

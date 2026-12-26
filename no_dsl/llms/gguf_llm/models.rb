@@ -4,10 +4,6 @@ require "json"
 require "open3"
 require "pathname"
 
-ROOT = File.expand_path("../..", __dir__)
-DSL_LIB = File.join(ROOT, "codex-dsl", "lib")
-$LOAD_PATH.unshift(DSL_LIB) unless $LOAD_PATH.include?(DSL_LIB)
-
 require "mlx"
 
 require_relative "utils"
@@ -311,7 +307,7 @@ module GGUFLLM
     end
 
     puts "[INFO] Loading model from #{gguf_path}"
-    weights, metadata = MLX::Core.load(gguf_path.to_s, nil, true)
+    weights, metadata = MLX::Core.load(gguf_path, return_metadata: true)
     gguf_ft = scalar(metadata.fetch("general.file_type"))
     quantization = case gguf_ft
     when 0, 1

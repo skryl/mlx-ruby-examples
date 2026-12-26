@@ -6,8 +6,6 @@ require "optparse"
 require "pathname"
 require "time"
 
-ROOT = File.expand_path("../..", __dir__)
-
 require "mlx"
 require "mlx/dsl"
 
