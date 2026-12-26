@@ -316,6 +316,7 @@ module BenchmarkRunner
     env_python = ENV["PYTHON_BIN"]
     unless env_python.nil? || env_python.strip.empty?
       explicit = File.executable?(env_python) ? [env_python] : Shellwords.split(env_python)
+      validate_python!(explicit)
       explicit_abiflags = python_command_abiflags(explicit)
       if explicit_abiflags.include?("t")
         warn "Warning: PYTHON_BIN appears to be a free-threaded Python build (abiflags='#{explicit_abiflags}')."
@@ -349,6 +350,7 @@ module BenchmarkRunner
   end
 
   def setup_python_environment!(python_base:)
+    validate_python!(python_base)
     if ENV["SKIP_PYTHON_REQUIREMENTS"] == "1"
       return capture_stdout(python_base + ["-c", "import sys; print(sys.executable)"]).strip
     end
@@ -427,10 +429,21 @@ module BenchmarkRunner
     ""
   end
 
+  def supported_python?(version)
+    major, minor = version
+    major == 3 && minor.to_i >= 11
+  end
+
+  def validate_python!(command)
+    return if supported_python?(python_command_version(command))
+
+    raise ArgumentError, "MLX 0.33.0 requires Python 3.11 or newer. Check PYTHON_BIN (#{command.join(' ')})."
+  end
+
   def select_best_python(candidates)
     inspected = candidates.uniq.map do |command|
       version = python_command_version(command)
-      next if version.nil?
+      next unless supported_python?(version)
       abiflags = python_command_abiflags(command)
       { command: command, version: version, abiflags: abiflags }
     end.compact
@@ -441,7 +454,6 @@ module BenchmarkRunner
 
     compatible = inspected.select { |entry| entry.fetch(:version) == [3, 12] }
     compatible = inspected.select { |entry| entry.fetch(:version) == [3, 11] } if compatible.empty?
-    compatible = inspected.select { |entry| entry.fetch(:version)[0] == 3 && entry.fetch(:version)[1] <= 12 } if compatible.empty?
 
     pool = compatible.empty? ? inspected : compatible
     pool.max_by { |entry| entry.fetch(:version) }.fetch(:command)

@@ -18,6 +18,17 @@ class BenchmarkRunnerTest < Minitest::Test
     end
   end
 
+  def test_python_selection_excludes_incompatible_interpreters
+    # Emulate commands that print a Python version, ignoring the requested -c snippet.
+    python310, python311, python312, python313 = %w[3.10 3.11 3.12 3.13].map do |version|
+      [RbConfig.ruby, "-e", "puts '#{version}'", "--"]
+    end
+    assert_nil BenchmarkRunner.select_best_python([python310])
+    assert_equal python313, BenchmarkRunner.select_best_python([python310, python313])
+    assert_equal python312, BenchmarkRunner.select_best_python([python311, python312, python313])
+    assert_raises(ArgumentError) { BenchmarkRunner.setup_python_environment!(python_base: python310) }
+  end
+
   def test_device_selection
     assert_equal %w[cpu], BenchmarkRunner.select_devices(nil, %w[cpu])
     assert_equal %w[cpu gpu], BenchmarkRunner.select_devices("", %w[cpu gpu])

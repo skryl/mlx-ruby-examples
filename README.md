@@ -76,7 +76,7 @@ scripts directly for both variants.
 Initialize the [Python examples](https://github.com/ml-explore/mlx-examples)
 submodule. The benchmarks use a dedicated environment under `tmp/benchmark/`
 and install [the reference dependencies](benchmark/requirements.txt) on the
-first run. Python 3.12 is tested in CI.
+first run. Use Python 3.11 or newer. CI tests Python 3.12.
 
 ```bash
 git submodule update --init mlx-examples
