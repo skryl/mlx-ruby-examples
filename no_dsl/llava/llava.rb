@@ -196,6 +196,30 @@ module LlavaExample
 
   module_function
 
+  def generate_text(input_ids:, pixel_values:, model:, processor:, max_tokens:, temperature:)
+    tokens = []
+    cache = nil
+    ids = input_ids
+    max_tokens.times do
+      logits, cache = if cache
+        model.language_model.call(ids, cache: cache)
+      else
+        model.call(ids, pixel_values)
+      end
+      scores = logits[0, -1]
+      token = if temperature.to_f.zero?
+        MLX::Core.argmax(scores)
+      else
+        MLX::Core::Random.categorical(scores / temperature.to_f)
+      end
+      tokens << token.item.to_i
+      break if tokens.last == processor.eos_token_id
+
+      ids = token.astype(MLX::Core.int32).reshape(1, 1)
+    end
+    processor.decode(tokens)
+  end
+
   def snapshot_download(repo_id, python_bin: ENV.fetch("PYTHON_BIN", "python3"))
     script_path = SCRIPT_DIR.join("snapshot_download.py").to_s
     stdout, stderr, status = Open3.capture3(python_bin, script_path, repo_id.to_s)

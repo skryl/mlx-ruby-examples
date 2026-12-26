@@ -1,4 +1,4 @@
 # frozen_string_literal: true
 
-require_relative "amg"
-require_relative "transforms"
+require File.expand_path("amg", File.dirname(__FILE__))
+require File.expand_path("transforms", File.dirname(__FILE__))

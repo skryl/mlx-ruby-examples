@@ -62,6 +62,10 @@ module FluxExample
       end
     end
 
+    def training_steps(iterations)
+      0...iterations
+    end
+
     def iterate(batch_size)
       xs = MLX::Core.concatenate(latents, 0)
       t5 = MLX::Core.concatenate(t5_features, 0)

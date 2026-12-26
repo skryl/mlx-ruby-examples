@@ -4,7 +4,7 @@ require "json"
 require "open3"
 require "pathname"
 
-require_relative "model"
+require File.expand_path("model", File.dirname(__FILE__))
 
 module SpeculativeDecodingExample
   class Tokenizer

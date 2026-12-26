@@ -2,8 +2,8 @@
 
 require "optparse"
 
-require_relative "flux"
-require_relative "txt2image"
+require File.expand_path("flux", File.dirname(__FILE__))
+require File.expand_path("txt2image", File.dirname(__FILE__))
 
 module FluxExample
   module CLI

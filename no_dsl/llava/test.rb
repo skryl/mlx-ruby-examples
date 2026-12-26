@@ -156,5 +156,14 @@ if $PROGRAM_NAME == __FILE__
     raise "Language-only step cache length mismatch"
   end
 
+  processor = Struct.new(:eos_token_id) do
+    def decode(tokens) = tokens
+  end.new(nil)
+  generated = LlavaExample.generate_text(
+    input_ids: input_ids, pixel_values: pixel_values, model: model,
+    processor: processor, max_tokens: 2, temperature: 0.0
+  )
+  raise "Generated tokens differ from cached decoding" unless generated == [next_token.item, second_token_cached.item]
+
   puts "Tests pass :)"
 end

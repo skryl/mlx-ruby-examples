@@ -4,8 +4,8 @@ require "json"
 require "optparse"
 require "fileutils"
 
-require_relative "automatic_mask_generator"
-require_relative "sam"
+require File.expand_path("automatic_mask_generator", File.dirname(__FILE__))
+require File.expand_path("sam", File.dirname(__FILE__))
 
 if $PROGRAM_NAME == __FILE__
   options = {

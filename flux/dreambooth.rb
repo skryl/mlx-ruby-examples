@@ -2,10 +2,11 @@
 
 require "json"
 require "optparse"
+require "ostruct"
 require "pathname"
 
-require_relative "flux"
-require_relative "txt2image"
+require File.expand_path("flux", File.dirname(__FILE__))
+require File.expand_path("txt2image", File.dirname(__FILE__))
 
 module FluxExample
   module Dreambooth
@@ -126,7 +127,7 @@ if $PROGRAM_NAME == __FILE__
   )
 
   iter = trainer.iterate(options[:batch_size])
-  MLX::DSL::Data.from(0...options[:iterations]).each do |i|
+  trainer.training_steps(options[:iterations]).each do |i|
     x, t5_feat, clip_feat = iter.next
     loss, grads = step_fn.call(x, t5_feat, clip_feat, guidance)
 

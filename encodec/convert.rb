@@ -5,7 +5,7 @@ require "optparse"
 require "open3"
 require "pathname"
 
-require_relative "encodec"
+require File.expand_path("encodec", File.dirname(__FILE__))
 
 module EncodecExample
   UPLOAD_SCRIPT = Pathname.new(__dir__).join("python", "upload_to_hub.py").to_s

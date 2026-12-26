@@ -3,8 +3,8 @@
 require "optparse"
 require "time"
 
-require_relative "dataset"
-require_relative "resnet"
+require File.expand_path("dataset", File.dirname(__FILE__))
+require File.expand_path("resnet", File.dirname(__FILE__))
 
 module CifarExample
   module Train
@@ -168,7 +168,7 @@ module CifarExample
         python_bin: options[:python_bin]
       )
 
-      if world.size == 1
+      if world.size == 1 && model.respond_to?(:trainer)
         trainer = model.trainer(optimizer: optimizer) do |image:, label:|
           logits = model.call(image)
           MLX::Core.mean(MLX::NN::Losses.cross_entropy(logits, label))

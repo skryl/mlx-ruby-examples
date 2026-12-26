@@ -2,8 +2,8 @@
 
 require "optparse"
 
-require_relative "musicgen"
-require_relative "utils"
+require File.expand_path("musicgen", File.dirname(__FILE__))
+require File.expand_path("utils", File.dirname(__FILE__))
 
 if $PROGRAM_NAME == __FILE__
   options = {

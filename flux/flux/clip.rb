@@ -108,7 +108,7 @@ module FluxExample
     end
 
     def call(x)
-      b, n = x.shape
+      n = x.shape[1]
       eos_tokens = MLX::Core.argmax(x, -1)
 
       h = token_embedding.call(x)

@@ -3,10 +3,10 @@
 require "optparse"
 require "time"
 
-require_relative "audio"
-require_relative "decoding"
-require_relative "load_models"
-require_relative "transcribe"
+require File.expand_path("audio", File.dirname(__FILE__))
+require File.expand_path("decoding", File.dirname(__FILE__))
+require File.expand_path("load_models", File.dirname(__FILE__))
+require File.expand_path("transcribe", File.dirname(__FILE__))
 
 module WhisperExample
   module Benchmark

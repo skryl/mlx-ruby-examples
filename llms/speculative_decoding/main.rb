@@ -3,8 +3,8 @@
 require "optparse"
 require "time"
 
-require_relative "decoder"
-require_relative "model"
+require File.expand_path("decoder", File.dirname(__FILE__))
+require File.expand_path("model", File.dirname(__FILE__))
 
 module SpeculativeDecodingExample
   module_function

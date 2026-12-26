@@ -2,7 +2,7 @@
 
 require "optparse"
 
-require_relative "hf_bridge"
+require File.expand_path("hf_bridge", File.dirname(__FILE__))
 
 if $PROGRAM_NAME == __FILE__
   options = {
