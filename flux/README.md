@@ -1,6 +1,6 @@
 # FLUX.1
 
-Run the schnell and dev variants with Ruby MLX 0.33. Both the DSL and
+Run the schnell and dev variants with MLX Ruby. Both the DSL and
 [plain MLX::NN implementation](../no_dsl/flux) include the joint text and
 image transformer, convolutional autoencoder, CLIP and T5 text encoders,
 tokenizers, sampler and LoRA training loop.

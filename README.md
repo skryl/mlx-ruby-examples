@@ -2,17 +2,18 @@
 
 [![CI](https://github.com/skryl/mlx-ruby-examples/actions/workflows/ci.yml/badge.svg)](https://github.com/skryl/mlx-ruby-examples/actions/workflows/ci.yml)
 
-[Version 0.33.0](CHANGELOG.md) pairs 24 examples with the
-[MLX Ruby bindings](https://github.com/skryl/mlx-ruby). Each example has a
-DSL version and a [plain Ruby version](no_dsl) built with `MLX::NN`. Start
-with synthetic data, compare the two implementations with Python, or follow a
+Each [MLX Ruby](https://github.com/skryl/mlx-ruby) example has a DSL version
+and a [plain Ruby version](no_dsl) built with `MLX::NN`. Start with synthetic
+data, compare the two implementations with Python, or follow a
 [model guide](#model-directory) to train or load weights.
+
+[Release notes](https://github.com/skryl/mlx-ruby-examples/releases)
 
 ## Install and run MNIST
 
 Use Ruby 3.4, 4.0 or 4.1, Bundler 4.1.4, Python 3.11 or newer, Git, CMake
 3.25 or newer and a C++20 compiler. CI uses Python 3.12. The [Gemfile](Gemfile)
-pins the MLX 0.33.0 source and its native submodules. Bundler compiles the
+pins the MLX Ruby source and its native submodules. Bundler compiles the
 extension on the first install.
 
 On Ubuntu, install the build tools and the BLAS and LAPACK headers.
@@ -116,8 +117,8 @@ DEVICES=gpu MODELS=mnist,bert bundle exec rake benchmark benchmark:no_dsl
 Omit `MODELS` to run all 24 examples. Omit `DEVICES` to use every device
 available to both Ruby and Python MLX. An explicit `DEVICES=cpu,gpu` requires
 both. To reuse a configured Python environment, set `PYTHON_BIN` to its
-interpreter and `SKIP_PYTHON_REQUIREMENTS=1`. Both runtimes must use MLX
-0.33.0. The default Linux reference environment uses `mlx[cpu]`.
+interpreter and `SKIP_PYTHON_REQUIREMENTS=1`. Use the same MLX version in both
+runtimes. The default Linux reference environment uses `mlx[cpu]`.
 
 ### Read the results
 
